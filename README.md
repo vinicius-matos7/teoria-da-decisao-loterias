@@ -217,10 +217,10 @@ Cada notebook executa e compara **39 métodos numerados** (**43 entradas** em `p
 | :---: | :--- | :--- | :--- | :--- |
 | **1** | Estatístico Balanceado / Atrasadas / Momentum | Base | `FrequencyDelayModel` | Frequência com decaimento exponencial ($h=100$) e atraso relativo $R_i$ |
 | **2** | Machine Learning Multi-label Calibrado | Base | `MultiLabelMLModel` | *Binary Relevance* com Regressão Logística $L_2$ e janelas móveis |
-| **3** | Bayesiano Conjugado Global & Dinâmico Adaptativo | Base | `BayesianDecisionModel` | Atualização Beta-Binomial neutra (estática e exponencial $\tau=150$) |
+| **3** | Bayesiano Conjugado Global & Dinâmico Adaptativo | Base | `BayesianDecisionModel` | Atualização Beta-Binomial neutra (estática e exponencial, meia-vida $\tau = 150$) |
 | **4** | A Geometria do Acaso (Gianella) | Base | `GianellaColorTemplateModel` | Partições diofantinas de cores com probabilidade hipergeométrica |
 | **5** | Gianella + Bayes Global | Híbrido | `predict_gianella_bayes_global` | Gabarito ótimo de Gianella preenchido pela posteriori global |
-| **6** | Gianella + Bayes Adaptativo | Híbrido | `predict_gianella_bayes_adaptive` | Gabarito de Gianella + posteriori dinâmica ($\tau=150$) |
+| **6** | Gianella + Bayes Adaptativo | Híbrido | `predict_gianella_bayes_adaptive` | Gabarito de Gianella + posteriori dinâmica (meia-vida $\tau = 150$) |
 | **7** | Gianella + Melhor Decisão de Bayes | Híbrido | `predict_gianella_best_bayes_decision` | Gabarito de Gianella + consenso bayesiano guloso |
 | **8** | Gianella + Regressão Logística | Híbrido | `predict_gianella_logistic_regression` | Gabarito de Gianella + probabilidades calibradas de ML |
 | **9** | Gianella + Freq/Atraso (Momentum) | Híbrido | `predict_gianella_momentum` | Gabarito de Gianella + frequência ponderada recente |
@@ -246,7 +246,7 @@ Cada notebook executa e compara **39 métodos numerados** (**43 entradas** em `p
 | **29** | Balanceado Multi-Escala com Bootstrap | Ensemble | `LotteryBalancedEnsembleModel` | Varia $\alpha$ e meias-vidas sob amostragem bootstrap |
 | **30** | Batch Gradient Descent | Ensemble | `LotteryBatchGDEnsembleModel` | Gradiente exato da log-loss com projeção no simplex |
 | **31** | Mini-Batch Gradient Descent | Ensemble | `LotteryMiniBatchGDEnsembleModel` | Atualização de pesos por blocos temporais compactos |
-| **32** | Stochastic Gradient Descent (SGD) | Ensemble | `LotteryStochasticGDEnsembleModel` | Atualização concurso a concurso com $\eta_t = \eta_0 / (1+\lambda t)$ |
+| **32** | Stochastic Gradient Descent (SGD) | Ensemble | `LotteryStochasticGDEnsembleModel` | Atualização concurso a concurso com decaimento $\eta_t = \eta_0 / (1 + \lambda t)$ |
 | **33** | Bagged Logit Gradient Boosting | Meta-Ensemble | `LotteryBaggedLogitGBEnsembleModel` | Comitê $M=10$ de estimadores Logit GB via bootstrap |
 | **34** | Dual Logit Gradient Boosting | Meta-Ensemble | `LotteryDualLogitGBEnsembleModel` | Fusão convexa base ($w=0.45$) + bagged ($1-w=0.55$) |
 | **35** | Meta-Comitê Pré-Treinado (`M=100`) | Meta-Comitê | `LotteryPretrainedMetaCommitteeModel` | *Random Subspace* (65%) + Dirichlet/OOB sobre 15 ensembles |
