@@ -5835,7 +5835,7 @@ class LotteryDualLogitGBEnsembleModel:
 
     Meta-Ensemble Dual Logit Gradient Boosting (Método 34).
 
-    Fusão Hierárquica do Ensemble Logit Gradient Boosting (Método 28) com o
+    Fusão Hierárquica do Ensemble Logit Gradient Boosting (Método 25) com o
 
     Meta-Ensemble Bagged Logit GB (Método 33).
 
