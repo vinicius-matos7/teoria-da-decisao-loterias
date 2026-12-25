@@ -87,6 +87,12 @@ from mega_sena_models import (
     LotteryCausalPropensityModel,
     LotteryNobreStephensCausalModel,
     NobreStephensCausalPropensityModel,
+    LotteryGianellaGeometryEnsembleModel,
+    LotteryGianellaEnsembleModel,
+    LotteryGianellaBayesGlobalEnsembleModel,
+    LotteryGianellaBayesEnsembleModel,
+    LotteryGianellaHeterogeneousEnsembleModel,
+    LotteryGianellaHeteroEnsembleModel,
 
     predict_bagged_logit_gb_ensemble,
 
@@ -98,6 +104,9 @@ from mega_sena_models import (
     predict_gianella_committee,
     predict_elite_committee,
     predict_causal_propensity,
+    predict_gianella_geometry_ensemble,
+    predict_gianella_bayes_global_ensemble,
+    predict_gianella_heterogeneous_ensemble,
 
     compare_committee_sizes,
 
@@ -2098,6 +2107,188 @@ class TestModelsExecution:
         with pytest.raises(ValueError):
             LotteryCausalPropensityModel(voting='invalido')
 
+    def test_lottery_gianella_geometry_ensemble_model(self, synthetic_data):
+        cfg_ms = {'k': 6, 'n_dezenas': 60, 'alpha_0': 1.0, 'beta_0': 9.0, 'gianella_group_size': 10}
+        assert LotteryGianellaEnsembleModel is LotteryGianellaGeometryEnsembleModel
+
+        m1 = LotteryGianellaGeometryEnsembleModel(n_estimators=20, random_state=42).fit(synthetic_data, cfg=cfg_ms)
+        m2 = LotteryGianellaGeometryEnsembleModel(n_estimators=20, random_state=42).fit(synthetic_data, cfg=cfg_ms)
+        p1 = m1.predict_top_k(6)
+        p2 = m2.predict_top_k(6)
+
+        assert p1 == p2
+        assert len(p1) == 6
+        assert len(set(p1)) == 6
+        assert p1 == sorted(p1)
+        assert all(1 <= d <= 60 for d in p1)
+        assert m1.mean_se_ >= 0.0
+        assert sum(m1.template_usage_.values()) == 20
+        assert len(m1.get_scores_df()) == 60
+
+        for v_mode in ('hybrid', 'soft', 'hard', 'borda'):
+            pv = m1.predict_top_k(6, voting=v_mode)
+            assert len(pv) == 6 and len(set(pv)) == 6 and all(1 <= d <= 60 for d in pv)
+
+        # Subsampling sem reposição (bootstrap=False)
+        m_sub = LotteryGianellaGeometryEnsembleModel(n_estimators=15, sample_ratio=0.7, bootstrap=False, random_state=7).fit(synthetic_data, cfg=cfg_ms)
+        ps = m_sub.predict_top_k(6)
+        assert len(ps) == 6 and len(set(ps)) == 6 and all(1 <= d <= 60 for d in ps)
+
+        # Wrapper direto
+        pw = predict_gianella_geometry_ensemble(synthetic_data, cfg_ms, n_estimators=20, random_state=42)
+        assert pw == p1
+
+        # Multi-loteria: Lotofácil e Quina
+        rng = np.random.default_rng(123)
+        mat_lf = (rng.random((40, 25)) < 0.6).astype(int)
+        cfg_lf = {'k': 15, 'n_dezenas': 25, 'alpha_0': 6.0, 'beta_0': 4.0, 'gianella_group_size': 5}
+        p_lf = LotteryGianellaGeometryEnsembleModel(n_estimators=15, random_state=7).fit(mat_lf, cfg=cfg_lf).predict_top_k(15)
+        assert len(p_lf) == 15 and len(set(p_lf)) == 15 and all(1 <= d <= 25 for d in p_lf)
+
+        mat_qn = (rng.random((40, 80)) < 0.0625).astype(int)
+        cfg_qn = {'k': 5, 'n_dezenas': 80, 'alpha_0': 1.0, 'beta_0': 15.0, 'gianella_group_size': 10}
+        p_qn = LotteryGianellaGeometryEnsembleModel(n_estimators=15, random_state=7).fit(mat_qn, cfg=cfg_qn).predict_top_k(5)
+        assert len(p_qn) == 5 and len(set(p_qn)) == 5 and all(1 <= d <= 80 for d in p_qn)
+
+        # Casos de borda e erros
+        assert m1.predict_top_k(0) == []
+        assert len(m1.predict_top_k(100)) == 60
+        assert len(LotteryGianellaGeometryEnsembleModel(n_estimators=5, random_state=42).fit(synthetic_data[:1], cfg=cfg_ms).predict_top_k(6)) == 6
+        assert len(LotteryGianellaGeometryEnsembleModel(n_estimators=5, random_state=42).fit(np.zeros((10, 60), dtype=int), cfg=cfg_ms).predict_top_k(6)) == 6
+
+        with pytest.raises(RuntimeError):
+            LotteryGianellaGeometryEnsembleModel().predict_top_k(6)
+        with pytest.raises(RuntimeError):
+            LotteryGianellaGeometryEnsembleModel().get_scores_df()
+        with pytest.raises(ValueError):
+            LotteryGianellaGeometryEnsembleModel().fit(np.zeros((0, 60)), cfg=cfg_ms)
+        with pytest.raises(ValueError):
+            LotteryGianellaGeometryEnsembleModel(n_estimators=0)
+        with pytest.raises(ValueError):
+            LotteryGianellaGeometryEnsembleModel(top_templates=0)
+        with pytest.raises(ValueError):
+            LotteryGianellaGeometryEnsembleModel(sample_ratio=0.0)
+        with pytest.raises(ValueError):
+            LotteryGianellaGeometryEnsembleModel(voting='invalido')
+
+    def test_lottery_gianella_bayes_global_ensemble_model(self, synthetic_data):
+        cfg_ms = {'k': 6, 'n_dezenas': 60, 'alpha_0': 1.0, 'beta_0': 9.0, 'gianella_group_size': 10}
+        assert LotteryGianellaBayesEnsembleModel is LotteryGianellaBayesGlobalEnsembleModel
+
+        m1 = LotteryGianellaBayesGlobalEnsembleModel(n_estimators=20, random_state=42).fit(synthetic_data, cfg=cfg_ms)
+        m2 = LotteryGianellaBayesGlobalEnsembleModel(n_estimators=20, random_state=42).fit(synthetic_data, cfg=cfg_ms)
+        p1 = m1.predict_top_k(6)
+        p2 = m2.predict_top_k(6)
+
+        assert p1 == p2
+        assert len(p1) == 6
+        assert len(set(p1)) == 6
+        assert p1 == sorted(p1)
+        assert all(1 <= d <= 60 for d in p1)
+        assert m1.mean_se_ >= 0.0
+        assert sum(m1.template_usage_.values()) == 20
+        assert m1.posterior_mean_.shape == (60,)
+        assert np.all((m1.posterior_mean_ > 0.0) & (m1.posterior_mean_ < 1.0))
+        assert len(m1.get_scores_df()) == 60
+
+        for v_mode in ('hybrid', 'soft', 'hard', 'borda'):
+            pv = m1.predict_top_k(6, voting=v_mode)
+            assert len(pv) == 6 and len(set(pv)) == 6 and all(1 <= d <= 60 for d in pv)
+
+        # Wrapper direto
+        pw = predict_gianella_bayes_global_ensemble(synthetic_data, cfg_ms, n_estimators=20, random_state=42)
+        assert pw == p1
+
+        # Multi-loteria: Lotofácil e Quina
+        rng = np.random.default_rng(456)
+        mat_lf = (rng.random((40, 25)) < 0.6).astype(int)
+        cfg_lf = {'k': 15, 'n_dezenas': 25, 'alpha_0': 6.0, 'beta_0': 4.0, 'gianella_group_size': 5}
+        p_lf = LotteryGianellaBayesGlobalEnsembleModel(n_estimators=15, random_state=7).fit(mat_lf, cfg=cfg_lf).predict_top_k(15)
+        assert len(p_lf) == 15 and len(set(p_lf)) == 15 and all(1 <= d <= 25 for d in p_lf)
+
+        mat_qn = (rng.random((40, 80)) < 0.0625).astype(int)
+        cfg_qn = {'k': 5, 'n_dezenas': 80, 'alpha_0': 1.0, 'beta_0': 15.0, 'gianella_group_size': 10}
+        p_qn = LotteryGianellaBayesGlobalEnsembleModel(n_estimators=15, random_state=7).fit(mat_qn, cfg=cfg_qn).predict_top_k(5)
+        assert len(p_qn) == 5 and len(set(p_qn)) == 5 and all(1 <= d <= 80 for d in p_qn)
+
+        # Casos de borda e erros
+        assert m1.predict_top_k(0) == []
+        assert len(m1.predict_top_k(100)) == 60
+        assert len(LotteryGianellaBayesGlobalEnsembleModel(n_estimators=5, random_state=42).fit(synthetic_data[:1], cfg=cfg_ms).predict_top_k(6)) == 6
+        assert len(LotteryGianellaBayesGlobalEnsembleModel(n_estimators=5, random_state=42).fit(np.zeros((10, 60), dtype=int), cfg=cfg_ms).predict_top_k(6)) == 6
+
+        with pytest.raises(RuntimeError):
+            LotteryGianellaBayesGlobalEnsembleModel().predict_top_k(6)
+        with pytest.raises(RuntimeError):
+            LotteryGianellaBayesGlobalEnsembleModel().get_scores_df()
+        with pytest.raises(ValueError):
+            LotteryGianellaBayesGlobalEnsembleModel().fit(np.zeros((0, 60)), cfg=cfg_ms)
+        with pytest.raises(ValueError):
+            LotteryGianellaBayesGlobalEnsembleModel(n_estimators=0)
+        with pytest.raises(ValueError):
+            LotteryGianellaBayesGlobalEnsembleModel(top_templates=0)
+        with pytest.raises(ValueError):
+            LotteryGianellaBayesGlobalEnsembleModel(dirichlet_concentration=0.0)
+        with pytest.raises(ValueError):
+            LotteryGianellaBayesGlobalEnsembleModel(color_weight=1.5)
+        with pytest.raises(ValueError):
+            LotteryGianellaBayesGlobalEnsembleModel(voting='invalido')
+
+    def test_lottery_gianella_heterogeneous_ensemble_model(self, synthetic_data):
+        cfg_ms = {'k': 6, 'n_dezenas': 60, 'alpha_0': 1.0, 'beta_0': 9.0, 'gianella_group_size': 10}
+        assert LotteryGianellaHeteroEnsembleModel is LotteryGianellaHeterogeneousEnsembleModel
+
+        m1 = LotteryGianellaHeterogeneousEnsembleModel(random_state=42).fit(synthetic_data, cfg=cfg_ms)
+        m2 = LotteryGianellaHeterogeneousEnsembleModel(random_state=42).fit(synthetic_data, cfg=cfg_ms)
+        p1 = m1.predict_top_k(6)
+        p2 = m2.predict_top_k(6)
+
+        assert p1 == p2
+        assert len(p1) == 6
+        assert len(set(p1)) == 6
+        assert p1 == sorted(p1)
+        assert all(1 <= d <= 60 for d in p1)
+        assert len(m1.specialist_names_) >= 5
+        assert set(m1.specialist_tickets_.keys()) == set(m1.specialist_names_)
+        assert len(m1.get_scores_df()) == 60
+        assert 'passes_tcl_sum' in m1.top_ticket_metrics_
+        assert 'passes_parity' in m1.top_ticket_metrics_
+
+        for v_mode in ('hybrid', 'soft', 'hard', 'borda'):
+            pv = m1.predict_top_k(6, voting=v_mode)
+            assert len(pv) == 6 and len(set(pv)) == 6 and all(1 <= d <= 60 for d in pv)
+
+        pw = predict_gianella_heterogeneous_ensemble(synthetic_data, cfg_ms, random_state=42)
+        assert pw == p1
+
+        # Multi-loteria: Lotofácil e Quina
+        rng = np.random.default_rng(789)
+        mat_lf = (rng.random((40, 25)) < 0.6).astype(int)
+        cfg_lf = {'k': 15, 'n_dezenas': 25, 'alpha_0': 6.0, 'beta_0': 4.0, 'gianella_group_size': 5}
+        p_lf = LotteryGianellaHeterogeneousEnsembleModel(random_state=7).fit(mat_lf, cfg=cfg_lf).predict_top_k(15)
+        assert len(p_lf) == 15 and len(set(p_lf)) == 15 and all(1 <= d <= 25 for d in p_lf)
+
+        mat_qn = (rng.random((40, 80)) < 0.0625).astype(int)
+        cfg_qn = {'k': 5, 'n_dezenas': 80, 'alpha_0': 1.0, 'beta_0': 15.0, 'gianella_group_size': 10}
+        p_qn = LotteryGianellaHeterogeneousEnsembleModel(random_state=7).fit(mat_qn, cfg=cfg_qn).predict_top_k(5)
+        assert len(p_qn) == 5 and len(set(p_qn)) == 5 and all(1 <= d <= 80 for d in p_qn)
+
+        # Casos de borda e erros
+        assert m1.predict_top_k(0) == []
+        assert len(m1.predict_top_k(100)) == 60
+        with pytest.raises(RuntimeError):
+            LotteryGianellaHeterogeneousEnsembleModel().predict_top_k(6)
+        with pytest.raises(RuntimeError):
+            LotteryGianellaHeterogeneousEnsembleModel().get_scores_df()
+        with pytest.raises(ValueError):
+            LotteryGianellaHeterogeneousEnsembleModel().fit(np.zeros((0, 60)), cfg=cfg_ms)
+        with pytest.raises(ValueError):
+            LotteryGianellaHeterogeneousEnsembleModel(color_weight=1.5)
+        with pytest.raises(ValueError):
+            LotteryGianellaHeterogeneousEnsembleModel(tcl_z_bound=0.0)
+        with pytest.raises(ValueError):
+            LotteryGianellaHeterogeneousEnsembleModel(voting='invalido')
+
 
     def test_compare_committee_sizes(self, synthetic_data):
 
@@ -2348,7 +2539,7 @@ class TestRunAllLotteryMethods:
 
         assert len(results['comparison_df']) == 7
 
-        assert len(results['predictions_ensemble']) == 20
+        assert len(results['predictions_ensemble']) == 23
 
         
 
@@ -2404,7 +2595,7 @@ class TestRunAllLotteryMethods:
 
                          'm_batch_gd', 'm_minibatch_gd', 'm_stoch_gd', 'm_bagged_logit_gb', 'm_dual_logit_gb',
 
-                         'm_meta_committee_100', 'm_deep_committee_100', 'm_gianella_committee_100', 'm_elite_committee_100', 'm_causal_propensity',
+                         'm_meta_committee_100', 'm_deep_committee_100', 'm_gianella_committee_100', 'm_elite_committee_100', 'm_causal_propensity', 'm_gianella_geom_ens', 'm_gianella_bayes_global_ens', 'm_gianella_hetero_ens',
 
                          'pred_consenso', 'consensus_scores', 'predictions', 'predictions_hybrid',
 
@@ -2416,13 +2607,13 @@ class TestRunAllLotteryMethods:
 
 
 
-        assert len(results['predictions']) == 43
+        assert len(results['predictions']) == 46
 
-        assert len(results['comparison_df']) == 43
+        assert len(results['comparison_df']) == 46
 
         assert len(results['predictions_hybrid']) == 15
 
-        assert len(results['predictions_ensemble']) == 20
+        assert len(results['predictions_ensemble']) == 23
 
 
 

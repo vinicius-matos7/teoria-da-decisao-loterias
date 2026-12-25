@@ -7,12 +7,12 @@
 Modelagem probabilística e auditoria empírica para **Mega-Sena**, **Lotofácil** e **Quina**, fundamentada em *Inferência Bayesiana: Notas de Aula* (**Esteves, Izbicki & Stern**) e *Aprendizado de máquina: uma abordagem estatística* (**Izbicki & Santos**).
 
 <p>
-  <img alt="Python 3.10+" src="https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white" />
-  <img alt="39 Métodos Analíticos" src="https://img.shields.io/badge/M%C3%A9todos%20Anal%C3%ADticos-39%20(43%20entradas)-0A7E8C" />
-  <img alt="Mega-Sena 3099" src="https://img.shields.io/badge/Mega--Sena-Concurso%203099-1D4ED8" />
-  <img alt="Lotofácil 3863" src="https://img.shields.io/badge/Lotof%C3%A1cil-Concurso%203863-15803D" />
-  <img alt="Quina 7195" src="https://img.shields.io/badge/Quina-Concurso%207195-7E22CE" />
-  <img alt="Mega da Virada 3100" src="https://img.shields.io/badge/Mega%20da%20Virada-Concurso%203100-D97706" />
+  <a href="mega_sena_models.py"><img alt="Python 3.10+" src="https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white" /></a>
+  <a href="#catalogo"><img alt="42 Métodos Analíticos" src="https://img.shields.io/badge/M%C3%A9todos%20Anal%C3%ADticos-42%20(46%20entradas)-0A7E8C" /></a>
+  <a href="notebooks/megasena.ipynb"><img alt="Mega-Sena 3099" src="https://img.shields.io/badge/Mega--Sena-Concurso%203099-1D4ED8" /></a>
+  <a href="notebooks/lotofacil.ipynb"><img alt="Lotofácil 3863" src="https://img.shields.io/badge/Lotof%C3%A1cil-Concurso%203863-15803D" /></a>
+  <a href="notebooks/quina.ipynb"><img alt="Quina 7195" src="https://img.shields.io/badge/Quina-Concurso%207195-7E22CE" /></a>
+  <a href="#mega-virada"><img alt="Mega da Virada 3100" src="https://img.shields.io/badge/Mega%20da%20Virada-Concurso%203100-D97706" /></a>
 </p>
 
 <p>
@@ -36,7 +36,7 @@ Modelagem probabilística e auditoria empírica para **Mega-Sena**, **Lotofácil
 | [Painéis Decisórios & Avaliações](#paineis) | Visualização direta de dashboards, ranking hipergeométrico e mapas de acertos |
 | [Histórico Consolidado](#historico) | Planilhas auditáveis (`xlsx`/`csv`) e comparativo de premiações |
 | [Metodologia & Teoria da Decisão](#metodologia) | Formulação de Wald (1950), *Bayesian Model Averaging* e fundamentação teórica |
-| [Catálogo dos 39 Métodos](#catalogo) | Tabela completa (Métodos 1–39), famílias híbridas e comparativo `M=50` vs `M=100` |
+| [Catálogo dos 42 Métodos](#catalogo) | Tabela completa (Métodos 1–42), famílias híbridas, ensembles e comparativo `M=50` vs `M=100` |
 | [Estrutura do Repositório](#estrutura) | Organização de dados, gráficos, notebooks, scripts e testes |
 | [Execução Local & Testes](#execucao) | Como abrir notebooks, sincronizar código via AST e rodar `pytest` |
 | [Referências Bibliográficas](#referencias) | Literatura base em Inferência Bayesiana, ML, Combinatória e Causalidade |
@@ -58,7 +58,10 @@ Modelagem probabilística e auditoria empírica para **Mega-Sena**, **Lotofácil
 
 | Estratégia / Modelo | Dezenas | Soma | Pares |
 | :--- | :---: | :---: | :---: |
-| **Decisão Ótima de Bayes (Consenso Multi-modelo)** | `05 · 10 · 27 · 30 · 43 · 53` | 168 | 2 |
+| **Decisão Ótima de Bayes (Consenso Multi-modelo)** | `10 · 27 · 30 · 37 · 43 · 53` | 200 | 2 |
+| **Método 42 — Ensemble Heterogêneo de Gianella** | `04 · 10 · 27 · 33 · 37 · 43` | 154 | 2 |
+| **Método 41 — Ensemble Gianella + Bayes Global** | `05 · 10 · 35 · 37 · 42 · 53` | 182 | 2 |
+| **Método 40 — Ensemble Gianella (Geometria Acaso)** | `05 · 10 · 35 · 37 · 43 · 53` | 183 | 1 |
 | **Método 39 — Causal Propensão (Nobre-Stephens)** | `10 · 30 · 33 · 36 · 37 · 44` | 190 | 4 |
 | **Método 38 — Super-Comitê de Elite (M=100)** | `05 · 10 · 32 · 34 · 49 · 53` | 183 | 3 |
 | **Método 37 — Comitê de Gianella (M=100)** | `06 · 10 · 17 · 37 · 38 · 43` | 151 | 3 |
@@ -66,6 +69,7 @@ Modelagem probabilística e auditoria empírica para **Mega-Sena**, **Lotofácil
 | **Método 35 — Meta-Comitê Pré-Treinado (M=100)** | `10 · 14 · 17 · 27 · 30 · 43` | 141 | 3 |
 | **Método 34 — Dual Logit Gradient Boosting** | `10 · 11 · 27 · 38 · 46 · 56` | 188 | 4 |
 | **Método 33 — Bagged Logit Gradient Boosting** | `10 · 27 · 37 · 38 · 46 · 53` | 211 | 3 |
+| **Método 5 — Gianella + Bayes Global** | `05 · 10 · 33 · 37 · 43 · 53` | 181 | 1 |
 | **Método 4 — Geometria do Acaso (Gianella)** | `05 · 10 · 33 · 37 · 43 · 53` | 181 | 1 |
 | **Método 3 — Bayesiano Conjugado Global** | `05 · 10 · 27 · 33 · 37 · 53` | 165 | 1 |
 | **Método 2 — Machine Learning Multi-label** | `10 · 11 · 12 · 16 · 25 · 43` | 117 | 3 |
@@ -73,7 +77,7 @@ Modelagem probabilística e auditoria empírica para **Mega-Sena**, **Lotofácil
 
 > **Validação estrutural do Método 39 (Nobre-Stephens):** Soma = `190` (faixa central TCL `(128.21, 237.79)`, válido = `True`) · Pares = `4` (faixa esperada `(2, 4)`, válido = `True`).
 >
-> O código-fonte completo de implementação de todos os **39 métodos** — com **Explicação**, **Origem** e **Definição** formatadas em cartões navegáveis — é gerado automaticamente via AST por [`scripts/sync_notebooks_code.py`](scripts/sync_notebooks_code.py) no apêndice técnico dos 3 notebooks ([`megasena.ipynb`](notebooks/megasena.ipynb), [`lotofacil.ipynb`](notebooks/lotofacil.ipynb) e [`quina.ipynb`](notebooks/quina.ipynb)).
+> O código-fonte completo de implementação de todos os **42 métodos** — com **Explicação**, **Origem** e **Definição** formatadas em cartões navegáveis — é gerado automaticamente via AST por [`scripts/sync_notebooks_code.py`](scripts/sync_notebooks_code.py) no apêndice técnico dos 3 notebooks ([`megasena.ipynb`](notebooks/megasena.ipynb), [`lotofacil.ipynb`](notebooks/lotofacil.ipynb) e [`quina.ipynb`](notebooks/quina.ipynb)).
 
 ---
 
@@ -209,9 +213,9 @@ Ao ponderar as probabilidades a posteriori de múltiplos estimadores complementa
 
 <a id="catalogo"></a>
 
-## 🗂️ Catálogo Completo dos 39 Métodos Analíticos
+## 🗂️ Catálogo Completo dos 42 Métodos Analíticos
 
-Cada notebook executa e compara **39 métodos numerados** (**43 entradas** em `predictions`, incluindo as 3 sub-estratégias do Método 1, as 2 variantes do Método 3 e a entrada de consenso `Decisao Otima de Bayes (Consenso)`).
+Cada notebook executa e compara **42 métodos numerados** (**46 entradas** em `predictions`, incluindo as 3 sub-estratégias do Método 1, as 2 variantes do Método 3 e a entrada de consenso `Decisao Otima de Bayes (Consenso)`).
 
 | # | Método | Família | Implementação Principal | Resumo |
 | :---: | :--- | :--- | :--- | :--- |
@@ -254,6 +258,9 @@ Cada notebook executa e compara **39 métodos numerados** (**43 entradas** em `p
 | **37** | Comitê de Gianella (`M=100`) | Meta-Comitê | `LotteryGianellaCommitteeModel` | Top-3 gabaritos diofantinos + *shrinkage* + filtros TCL/paridade |
 | **38** | Super-Comitê de Elite (`M=100`) | Meta-Comitê | `LotteryEliteCommitteeModel` | *Mixture of Experts* seletiva (M22, M2, M11, M32, M35, M37) |
 | **39** | Causal Propensão (*Nobre-Stephens*) | Causal | `LotteryCausalPropensityModel` | *Cutting feedback* + *Bayesian Bootstrap* de Dirichlet + TCL |
+| **40** | Ensemble Gianella (Geometria do Acaso — Base M4) | Ensemble | `LotteryGianellaGeometryEnsembleModel` | *Bootstrap* + distribuição multi-gabarito diofantina (`M=50`) |
+| **41** | Ensemble Gianella + Bayes Global (Base M5) | Ensemble | `LotteryGianellaBayesGlobalEnsembleModel` | *Bayesian Bootstrap* de Dirichlet + posteriori Beta-Binomial + multi-gabarito (`M=50`) |
+| **42** | Ensemble Heterogêneo de Gianella (Multi-Família) | Meta-Ensemble | `LotteryGianellaHeterogeneousEnsembleModel` | Projeta 12 famílias distintas (`Gianella ∘ Método_i`) + consenso + filtro TCL/paridade |
 
 <details>
 <summary><b>Detalhes de validação empírica: Padronização em <code>M=100</code> (300 concursos + 10 sementes)</b></summary>
@@ -289,7 +296,7 @@ decision/
 │   ├── comparativo_premiacoes_20_jogos.png
 │   ├── monitor_comparativo_{lotofacil,megasena,quina}.png
 │   └── relatorio_monitor_{lotofacil,megasena,quina}.md
-├── notebooks/                          # Notebooks pré-executados + apêndice AST dos 39 métodos
+├── notebooks/                          # Notebooks pré-executados + apêndice AST dos 42 métodos
 │   ├── megasena.ipynb                  # Mega-Sena (60 dezenas, 6 sorteadas) + Especial Virada 3100
 │   ├── lotofacil.ipynb                 # Lotofácil (25 dezenas, 15 sorteadas)
 │   └── quina.ipynb                     # Quina (80 dezenas, 5 sorteadas)
@@ -298,7 +305,7 @@ decision/
 ├── tests/                              # Suíte automatizada de testes (pytest)
 │   ├── test_lottery_models.py
 │   └── test_backtest_monitor.py
-├── mega_sena_models.py                 # Motor analítico unificado (Métodos 1 a 39)
+├── mega_sena_models.py                 # Motor analítico unificado (Métodos 1 a 42)
 └── metodo_39_nobre_stephens.py         # Script dedicado do Método 39 (Nobre-Stephens)
 ```
 

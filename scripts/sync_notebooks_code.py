@@ -8,7 +8,7 @@ notebooks (`megasena.ipynb`, `lotofacil.ipynb`, `quina.ipynb`).
 
 Também aplica correções pontuais de manutenção:
 - Remove imports duplicados e adiciona imports ausentes na célula de setup.
-- Atualiza o comentário desatualizado na célula de consenso (39 métodos / 43 entradas).
+- Atualiza o comentário desatualizado na célula de consenso (42 métodos / 46 entradas).
 - Mantém uma seção dedicada à Mega-Sena da Virada (Concurso 3100) em `megasena.ipynb`.
 
 Uso:
@@ -42,10 +42,13 @@ REQUIRED_IMPORTS = [
     "LotteryGianellaCommitteeModel",
     "LotteryEliteCommitteeModel",
     "LotteryCausalPropensityModel",
+    "LotteryGianellaGeometryEnsembleModel",
+    "LotteryGianellaBayesGlobalEnsembleModel",
+    "LotteryGianellaHeterogeneousEnsembleModel",
 ]
 
 STALE_CONSENSUS_COMMENT = "# Apuração de Consenso entre os 7 Modelos"
-UPDATED_CONSENSUS_COMMENT = "# Apuração de Consenso entre os 39 Métodos (43 entradas em predictions)"
+UPDATED_CONSENSUS_COMMENT = "# Apuração de Consenso entre os 42 Métodos (46 entradas em predictions)"
 
 GENERATED_META_KEY = "sync_notebooks_code"
 VIRADA_META_KEY = "mega_virada_3100"
@@ -234,9 +237,26 @@ SECTION_SPECS: List[Tuple[str, str, str, List[str]]] = [
         ],
     ),
     (
-        "sec_14_orchestrator",
-        "14. Orquestrador Consolidado (`run_all_methods` & `run_all_lottery_methods`)",
-        "Execução integrada dos 39 métodos numerados (43 entradas em `predictions`), consenso bayesiano e tabela comparativa.",
+        "sec_14_m40_m41",
+        "14. Métodos 40, 41 e 42 — Ensembles de Gianella (M4, M5 & Heterogêneo Multi-Família)",
+        "Implementações de `_project_scores_onto_gianella_template`, `LotteryGianellaGeometryEnsembleModel`, `LotteryGianellaBayesGlobalEnsembleModel`, `LotteryGianellaHeterogeneousEnsembleModel`, aliases e wrappers.",
+        [
+            "_project_scores_onto_gianella_template",
+            "LotteryGianellaGeometryEnsembleModel",
+            "LotteryGianellaEnsembleModel",
+            "LotteryGianellaBayesGlobalEnsembleModel",
+            "LotteryGianellaBayesEnsembleModel",
+            "LotteryGianellaHeterogeneousEnsembleModel",
+            "LotteryGianellaHeteroEnsembleModel",
+            "predict_gianella_geometry_ensemble",
+            "predict_gianella_bayes_global_ensemble",
+            "predict_gianella_heterogeneous_ensemble",
+        ],
+    ),
+    (
+        "sec_15_orchestrator",
+        "15. Orquestrador Consolidado (`run_all_methods` & `run_all_lottery_methods`)",
+        "Execução integrada dos 42 métodos numerados (46 entradas em `predictions`), consenso bayesiano e tabela comparativa.",
         [
             "run_all_methods",
             "run_all_lottery_methods",
@@ -479,9 +499,30 @@ SECTION_METHOD_DOCS: Dict[str, str] = {
         "- **Definição:** Modela o escore de propensão estrutural basal $b(\\mathbf{X})$ (ciclo teórico de atraso $1/p$, *z*-score acumulado de Bernoulli, posicionamento espacial e paridade) isolado do sinal dinâmico $\\mathbf{Z}$ (momentum multijanela e transição markoviana). Em cada uma das $B = 50$ réplicas padrão do *Bayesian Bootstrap*, sorteia pesos para minimizar a perda esperada de decisão (*Bayesian Loss Minimization*) e filtra o bilhete final pelos limites de Soma (TCL) e Paridade:",
         "  $$\\mathbf{w} \\sim \\text{Dirichlet}(\\mathbf{1}_n)$$",
     ]),
-    "sec_14_orchestrator": "\n".join([
+    "sec_14_m40_m41": "\n".join([
+        "#### Método 40 — Ensemble Dedicado de Gianella (Geometria do Acaso — Base M4)",
+        "- **Explicação:** Aplica reamostragem *bootstrap* (ou *subsampling* sem reposição) e projeção multi-gabarito sobre o **Método 4 (Gianella — Geometria do Acaso)** para reduzir a variância amostral das frequências por dezena e da atividade média das cores.",
+        "- **Origem:** Extensão *ensemble* (Breiman, 1996, *Bagging*) sobre Renato Gianella (2013), *\"The Geometry of Chance: Lotto Numbers Follow a Predicted Pattern\"* (*Revista Brasileira de Biometria*, 31(4), 582–597); implementado em `LotteryGianellaGeometryEnsembleModel`.",
+        "- **Definição:** Constrói uma distribuição suavizada sobre os Top-$T$ gabaritos diofantinos ($0.70\\,P_{\\text{teórica}} + 0.30\\,P_{\\text{empírica, suavizada}}$). Em cada uma das $M$ réplicas (padrão $M=50$, âncora no gabarito líder em $m=0$), projeta as frequências da amostra nas cotas de cores do gabarito sorteado e agrega os votos:",
+        "  $$S_{\\text{M40}}(j) = 0.45\\,\\tilde{s}_{\\text{soft}}(j) + 0.35\\,\\bar{v}_{\\text{hard}}(j) + 0.20\\,\\bar{b}_{\\text{Borda}}(j)$$",
+        "",
+        "#### Método 41 — Ensemble Dedicado de Gianella + Bayes Global (Base M5)",
+        "- **Explicação:** Combina o **Método 5 (Gianella + Bayes Global)** com **Bootstrap Bayesiano de Dirichlet** e amostragem da posteriori conjugada Beta-Binomial, capturando simultaneamente incerteza amostral e incerteza epistêmica antes da projeção nos gabaritos de cores.",
+        "- **Origem:** Renato Gianella (2013) + Inferência Bayesiana Conjugada (Esteves, Izbicki & Stern, 2020) + *Bayesian Bootstrap* (Rubin, 1981); implementado em `LotteryGianellaBayesGlobalEnsembleModel`.",
+        "- **Definição:** Em cada uma das $M$ réplicas (padrão $M=50$, âncora analítica em $m=0$), sorteia pesos $\\mathbf{w}^{(m)} \\sim n\\,\\text{Dirichlet}(\\mathbf{1}_n)$ e parâmetros posteriores:",
+        "  $$\\theta_j^{(m)} \\sim \\text{Beta}\\!\\left(\\alpha_0 + \\sum_{t=1}^{n} w_t^{(m)} y_{t,j},\\; \\beta_0 + n - \\sum_{t=1}^{n} w_t^{(m)} y_{t,j}\\right)$$",
+        "  Combina a probabilidade escalada com a atividade posterior da cor $c_g^{(m)} = \\sum_{j \\in D_g} \\theta_j^{(m)}$ (peso padrão `color_weight=0.20`), projeta no gabarito $T_m$ sorteado e agrega por escore híbrido (`0.45 soft + 0.35 hard + 0.20 Borda`) com erro padrão `mean_se_`.",
+        "",
+        "#### Método 42 — Ensemble Heterogêneo de Gianella (Multi-Família Projetado)",
+        "- **Explicação:** Em vez de reamostrar um único modelo, aplica a projeção combinatória de Gianella individualmente a **12 famílias distintas do projeto** (Bayes Global, Bayes Adaptativo, ML Regressão Logística, Freq/Atraso Balanceado e Momentum, Bagging, Pasting, AdaBoost, Gradient Boosting, Logit GB, Stacking e Causal Nobre-Stephens M39), agregando os bilhetes especialistas projetados com validação estrutural TCL e paridade.",
+        "- **Origem:** Princípio da diversidade entre famílias de aprendizado (*Wolpert, 1992; Kuncheva, 2014*) combinado à Geometria do Acaso de Renato Gianella (2013); implementado em `LotteryGianellaHeterogeneousEnsembleModel`.",
+        "- **Definição:** Para cada especialista $i \\in \\{1, \\dots, L\\}$, calcula a atividade de cores $c_{i,g}$ e projeta o escore combinado no gabarito diofantino ótimo $T^*$, gerando o bilhete especialista $A_i = (\\text{Gianella} \\circ \\text{Método}_i)$. A agregação final combina:",
+        "  $$S_{\\text{M42}}(j) = 0.40\\,\\bar{s}_{\\text{soft}}(j) + 0.40\\,\\bar{v}_{\\text{hard}}(j) + 0.20\\,\\bar{b}_{\\text{Borda}}(j)$$",
+        "  seguida de verificação e ajuste intra-cor para satisfazer a faixa central da Soma (TCL) e o equilíbrio Par/Ímpar.",
+    ]),
+    "sec_15_orchestrator": "\n".join([
         "#### Orquestrador Consolidado & Consenso Final",
-        "- **Explicação:** Executa em sequência todos os **39 métodos numerados** (43 entradas em `predictions`, incluindo as 3 sub-estratégias do Método 1, as 2 variantes do Método 3 e a entrada de consenso `Decisao Otima de Bayes (Consenso)`), gera a tabela comparativa `comparison_df` e devolve todos os objetos ajustados para visualização e auditoria.",
+        "- **Explicação:** Executa em sequência todos os **42 métodos numerados** (46 entradas em `predictions`, incluindo as 3 sub-estratégias do Método 1, as 2 variantes do Método 3 e a entrada de consenso `Decisao Otima de Bayes (Consenso)`), gera a tabela comparativa `comparison_df` e devolve todos os objetos ajustados para visualização e auditoria.",
         "- **Origem:** Infraestrutura de orquestração do repositório (`run_all_methods` e `run_all_lottery_methods` em `mega_sena_models.py`).",
         "- **Definição:** Centraliza `include_hybrids=True` e `include_ensembles=True`, garantindo mesma base `binary_matrix` e configuração `cfg` para comparação justa entre métodos base, híbridos, ensembles e consenso bayesiano.",
     ]),
@@ -718,9 +759,9 @@ def _build_appendix_cells(nb_name: str, symbols: Dict[str, str]) -> List[dict]:
         "",
         '<a id="apendice-indice"></a>',
         "",
-        "## Apêndice Técnico — Código-Fonte Completo dos Métodos (1 a 39)",
+        "## Apêndice Técnico — Código-Fonte Completo dos Métodos (1 a 42)",
         "",
-        "> **Fonte única de verdade:** Esta seção é gerada e atualizada automaticamente via AST por `scripts/sync_notebooks_code.py` a partir de `mega_sena_models.py` e `metodo_39_nobre_stephens.py`. Cada seção traz a **Explicação**, a **Origem** e a **Definição** de cada método (1 a 39) imediatamente antes do código-fonte correspondente. *Não edite estas células manualmente; edite o módulo Python ou o gerador e reexecute-o.*",
+        "> **Fonte única de verdade:** Esta seção é gerada e atualizada automaticamente via AST por `scripts/sync_notebooks_code.py` a partir de `mega_sena_models.py` e `metodo_39_nobre_stephens.py`. Cada seção traz a **Explicação**, a **Origem** e a **Definição** de cada método (1 a 42) imediatamente antes do código-fonte correspondente. *Não edite estas células manualmente; edite o módulo Python ou o gerador e reexecute-o.*",
         "",
         "### Índice Navegável das Implementações",
         "",
@@ -732,7 +773,7 @@ def _build_appendix_cells(nb_name: str, symbols: Dict[str, str]) -> List[dict]:
         short_title = title.split(". ", 1)[1] if ". " in title else title
         toc_lines.append(f"| **{idx}** | [{short_title}](#{anchor_id}) | {_format_symbol_preview(names)} |")
     toc_lines.append(
-        "| **15** | [Script Dedicado do Método 39 (`metodo_39_nobre_stephens.py`)](#sec-15-metodo39-script) | `executar_metodo_39` |"
+        "| **16** | [Script Dedicado do Método 39 (`metodo_39_nobre_stephens.py`)](#sec-16-metodo39-script) | `executar_metodo_39` |"
     )
 
     cells.append(_make_markdown_cell(nb_name, "appendix_toc", "\n".join(toc_lines)))
@@ -781,9 +822,9 @@ def _build_appendix_cells(nb_name: str, symbols: Dict[str, str]) -> List[dict]:
     m39_md = "\n".join([
         "---",
         "",
-        '<a id="sec-15-metodo39-script"></a>',
+        '<a id="sec-16-metodo39-script"></a>',
         "",
-        "### 15. Script Dedicado do Método 39 (`metodo_39_nobre_stephens.py`)",
+        "### 16. Script Dedicado do Método 39 (`metodo_39_nobre_stephens.py`)",
         "",
         "> Função utilitária `executar_metodo_39` extraída de `metodo_39_nobre_stephens.py` "
         "(Stephens, Nobre, Moodie & Schmidt, 2023; Nobre, 2021).",
@@ -829,6 +870,9 @@ def _build_virada_cells(nb_name: str) -> List[dict]:
         "",
         "virada_destaques = [",
         "    ('Decisão Ótima de Bayes (Consenso Multi-modelo)', bet_consenso),",
+        "    ('Método 42 — Ensemble Heterogêneo de Gianella', results['predictions'].get('Metodo 42 (Ensemble Heterogeneo de Gianella)', [])),",
+        "    ('Método 41 — Ensemble Gianella + Bayes Global', results['predictions'].get('Metodo 41 (Ensemble Gianella + Bayes Global)', [])),",
+        "    ('Método 40 — Ensemble Gianella (Geometria Acaso)', results['predictions'].get('Metodo 40 (Ensemble Gianella - Geometria do Acaso)', [])),",
         "    ('Método 39 — Causal Propensão (Nobre-Stephens)', results['predictions'].get('Metodo 39 (Ensemble Causal Propensao - Nobre-Stephens)', [])),",
         "    ('Método 38 — Super-Comitê de Elite (M=100)', results['predictions'].get('Metodo 38 (Ensemble Super-Comite de Elite - M=100)', [])),",
         "    ('Método 37 — Comitê de Gianella (M=100)', results['predictions'].get('Metodo 37 (Ensemble Comite de Gianella - M=100)', [])),",
@@ -836,6 +880,7 @@ def _build_virada_cells(nb_name: str) -> List[dict]:
         "    ('Método 35 — Meta-Comitê Pré-Treinado (M=100)', results['predictions'].get('Metodo 35 (Ensemble Meta-Comitê Pré-Treinado - M=100)', [])),",
         "    ('Método 34 — Dual Logit Gradient Boosting', results['predictions'].get('Metodo 34 (Ensemble Dual Logit Gradient Boosting - Fusão Hierárquica)', [])),",
         "    ('Método 33 — Bagged Logit Gradient Boosting', results['predictions'].get('Metodo 33 (Ensemble Bagged Logit Gradient Boosting - Meta-Ensemble)', [])),",
+        "    ('Método 5 — Gianella + Bayes Global', results['predictions'].get('Metodo 5 (Gianella + Bayes Global)', [])),",
         "    ('Método 4 — Geometria do Acaso (Gianella)', results['predictions'].get('Metodo 4 (Gianella - Geometria do Acaso)', [])),",
         "    ('Método 3 — Bayesiano Conjugado Global', results['predictions'].get('Metodo 3 (Bayesiano Conjugado Global)', [])),",
         "    ('Método 2 — Machine Learning Multi-label', results['predictions'].get('Metodo 2 (Machine Learning Multi-label Calibrado)', [])),",

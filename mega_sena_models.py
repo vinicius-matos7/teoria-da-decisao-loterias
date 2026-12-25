@@ -8377,6 +8377,867 @@ NobreStephensCausalPropensityModel = LotteryCausalPropensityModel
 LotteryCausalCommitteeModel = LotteryCausalPropensityModel
 
 
+def _project_scores_onto_gianella_template(dezena_scores: np.ndarray,
+                                           color_scores: np.ndarray,
+                                           template: Tuple[int, ...],
+                                           group_size: int,
+                                           k: int) -> List[int]:
+    """Projeta escores por dezena nas cotas exatas de cores de um gabarito de Gianella."""
+    n_dezenas = len(dezena_scores)
+    k_eff = min(max(0, int(k)), n_dezenas)
+    if k_eff == 0:
+        return []
+    color_order = np.argsort(color_scores)[::-1]
+    selected: List[int] = []
+    for idx, color_idx in enumerate(color_order):
+        n_pick = int(template[idx]) if idx < len(template) else 0
+        if n_pick <= 0:
+            continue
+        start_d = int(color_idx) * group_size
+        end_d = min(start_d + group_size, n_dezenas)
+        group_dezenas = np.arange(start_d, end_d)
+        if len(group_dezenas) == 0:
+            continue
+        g_scores = dezena_scores[group_dezenas]
+        # Desempate determinístico por menor índice de dezena em caso de empate
+        order_local = np.lexsort((group_dezenas, -g_scores))
+        top_local = group_dezenas[order_local[:n_pick]]
+        selected.extend(int(x) + 1 for x in top_local)
+    if len(selected) < k_eff:
+        selected_set = set(selected)
+        order_all = np.lexsort((np.arange(n_dezenas), -dezena_scores))
+        for d_idx in order_all:
+            d_num = int(d_idx) + 1
+            if d_num not in selected_set:
+                selected.append(d_num)
+                selected_set.add(d_num)
+                if len(selected) >= k_eff:
+                    break
+    return sorted(selected[:k_eff])
+
+
+class LotteryGianellaGeometryEnsembleModel:
+    """
+    Método 40: Ensemble Dedicado do Método 4 (Gianella — Geometria do Acaso).
+    Combina Bagging/Bootstrap + Distribuição Multi-Template Diofantina:
+      1. Calcula os gabaritos exatos de cores de Renato Gianella (2013) sobre a base histórica
+         e forma uma distribuição suavizada sobre os Top-T gabaritos mais prováveis
+         (70% probabilidade combinatória teórica + 30% frequência empírica suavizada).
+      2. Gera M estimadores por reamostragem bootstrap (ou subsampling sem reposição),
+         estimando frequências de dezenas e atividade média das cores em cada réplica.
+      3. Projeta cada réplica nas cotas do gabarito sorteado (com âncora no gabarito líder
+         em m=0) para obter votos rígidos (hard), escores suaves (soft) e ranking Borda.
+      4. Agrega os votos reduzindo a variância amostral e mantendo compatibilidade total
+         com qualquer loteria (Mega-Sena, Lotofácil, Quina).
+    """
+
+    def __init__(self,
+                 n_estimators: int = 50,
+                 top_templates: int = 3,
+                 sample_ratio: float = 0.85,
+                 bootstrap: bool = True,
+                 voting: str = 'hybrid',
+                 random_state: int = 42):
+        if n_estimators <= 0:
+            raise ValueError(f"n_estimators deve ser > 0. Recebido: {n_estimators}")
+        if top_templates <= 0:
+            raise ValueError(f"top_templates deve ser > 0. Recebido: {top_templates}")
+        if not (0.0 < sample_ratio <= 1.0):
+            raise ValueError(f"sample_ratio deve estar em (0.0, 1.0]. Recebido: {sample_ratio}")
+        if voting not in ('hybrid', 'soft', 'hard', 'borda'):
+            raise ValueError(f"voting deve ser 'hybrid', 'soft', 'hard' ou 'borda'. Recebido: {voting}")
+
+        self.n_estimators = int(n_estimators)
+        self.top_templates = int(top_templates)
+        self.sample_ratio = float(sample_ratio)
+        self.bootstrap = bool(bootstrap)
+        self.voting = voting
+        self.random_state = int(random_state)
+
+        self.group_size_: int = 10
+        self.n_colors_: int = 6
+        self.k_fit_: int = 6
+        self.template_df_: Optional[pd.DataFrame] = None
+        self.template_distribution_: List[Tuple[Tuple[int, ...], float]] = []
+        self.template_usage_: Dict[str, int] = {}
+        self.top_template_: Optional[Tuple[int, ...]] = None
+        self.color_scores_: Optional[np.ndarray] = None
+        self.member_std_: Optional[np.ndarray] = None
+        self.mean_se_: float = 0.0
+        self.scores_df_: Optional[pd.DataFrame] = None
+        self.top_ticket_metrics_: Dict[str, Any] = {}
+
+    def fit(self,
+            binary_matrix: np.ndarray,
+            cfg: Optional[Dict] = None) -> 'LotteryGianellaGeometryEnsembleModel':
+        if not isinstance(binary_matrix, np.ndarray) or binary_matrix.ndim != 2 or binary_matrix.shape[0] < 1:
+            raise ValueError("binary_matrix deve ser uma matriz numpy 2D com pelo menos 1 concurso.")
+
+        n_draws, n_dezenas = binary_matrix.shape
+        if cfg is None:
+            k_eff = max(1, min(int(round(binary_matrix.sum(axis=1).mean())), n_dezenas))
+            req_group = 10 if n_dezenas % 10 == 0 else 5
+        else:
+            k_eff = int(cfg.get('k', 6))
+            req_group = int(cfg.get('gianella_group_size', 10))
+        k_eff = min(max(1, k_eff), n_dezenas)
+
+        self.k_fit_ = k_eff
+        self.group_size_ = _resolve_gianella_group_size(n_dezenas, req_group)
+        self.n_colors_ = n_dezenas // self.group_size_
+
+        ref_model = GianellaColorTemplateModel(
+            n_dezenas=n_dezenas,
+            k=k_eff,
+            group_size=self.group_size_,
+            random_state=self.random_state,
+        )
+        ref_model.fit(binary_matrix)
+        self.template_df_ = ref_model.get_template_stats_df()
+        self.top_template_ = tuple(int(x) for x in ref_model.top_template_)
+
+        top_df = self.template_df_.head(min(self.top_templates, len(self.template_df_))).copy()
+        templates = [tuple(int(x) for x in pt) for pt in top_df['part_tuple'].tolist()]
+        theo_probs = np.asarray(top_df['prob_teorica'].values, dtype=float)
+        theo_probs = theo_probs / max(float(theo_probs.sum()), 1e-12)
+        emp_counts = np.asarray(top_df['ocorrencias'].values, dtype=float)
+        emp_smooth = (emp_counts + 1.0) / float(max(1, n_draws) + len(templates))
+        emp_smooth = emp_smooth / max(float(emp_smooth.sum()), 1e-12)
+        t_probs = 0.70 * theo_probs + 0.30 * emp_smooth
+        t_probs = t_probs / max(float(t_probs.sum()), 1e-12)
+        self.template_distribution_ = [(t, float(p)) for t, p in zip(templates, t_probs)]
+
+        rng = np.random.default_rng(self.random_state)
+        sub_n = max(1, min(n_draws, int(round(self.sample_ratio * n_draws))))
+        if not self.bootstrap:
+            sub_n = min(sub_n, n_draws)
+
+        soft_members = np.zeros((self.n_estimators, n_dezenas), dtype=float)
+        color_members = np.zeros((self.n_estimators, self.n_colors_), dtype=float)
+        hard_votes = np.zeros(n_dezenas, dtype=float)
+        borda_acc = np.zeros(n_dezenas, dtype=float)
+        template_usage: Dict[str, int] = {}
+
+        denom_borda = float(max(1, n_dezenas - 1))
+        for m in range(self.n_estimators):
+            if self.bootstrap:
+                idx = rng.integers(0, n_draws, size=sub_n)
+            else:
+                idx = rng.choice(n_draws, size=sub_n, replace=False)
+
+            sample_mat = binary_matrix[idx]
+            dez_freq = sample_mat.mean(axis=0).astype(float)
+            c_scores = np.array([
+                float(sample_mat[:, c * self.group_size_:(c + 1) * self.group_size_].sum(axis=1).mean())
+                for c in range(self.n_colors_)
+            ], dtype=float)
+
+            if m == 0 or len(templates) == 1:
+                tmpl = templates[0]
+            else:
+                t_idx = int(rng.choice(len(templates), p=t_probs))
+                tmpl = templates[t_idx]
+            t_key = '-'.join(str(x) for x in tmpl)
+            template_usage[t_key] = template_usage.get(t_key, 0) + 1
+
+            soft_norm = _min_max_scale(dez_freq)
+            soft_members[m] = soft_norm
+            color_members[m] = c_scores
+
+            ticket_m = _project_scores_onto_gianella_template(
+                dez_freq, c_scores, tmpl, self.group_size_, k_eff
+            )
+            for d in ticket_m:
+                hard_votes[d - 1] += 1.0
+
+            order = np.lexsort((np.arange(n_dezenas), -dez_freq))
+            for rank_pos, d_idx in enumerate(order):
+                borda_acc[d_idx] += float(n_dezenas - 1 - rank_pos) / denom_borda
+
+        soft_mean = soft_members.mean(axis=0)
+        self.member_std_ = soft_members.std(axis=0, ddof=0)
+        self.mean_se_ = float(self.member_std_.mean() / np.sqrt(float(self.n_estimators)))
+        self.color_scores_ = color_members.mean(axis=0)
+        self.template_usage_ = template_usage
+
+        hard_rate = hard_votes / float(self.n_estimators)
+        borda_mean = borda_acc / float(self.n_estimators)
+        soft_scaled = _min_max_scale(soft_mean)
+        hybrid_score = 0.45 * soft_scaled + 0.35 * hard_rate + 0.20 * borda_mean
+
+        dezenas = np.arange(1, n_dezenas + 1)
+        cor_ids = (dezenas - 1) // self.group_size_
+        df_scores = pd.DataFrame({
+            'dezena': dezenas,
+            'cor_gianella': cor_ids,
+            'freq_historica': binary_matrix.mean(axis=0).astype(float),
+            'escore_soft': soft_scaled,
+            'votos_bootstrap': hard_votes.astype(int),
+            'taxa_votos': hard_rate,
+            'escore_borda': borda_mean,
+            'escore_desvio': self.member_std_,
+            'escore_ensemble_gianella': hybrid_score,
+        }).sort_values(
+            ['escore_ensemble_gianella', 'taxa_votos', 'dezena'],
+            ascending=[False, False, True],
+        ).reset_index(drop=True)
+        self.scores_df_ = df_scores
+
+        top_ticket = self.predict_top_k(k_eff)
+        self.top_ticket_metrics_ = {
+            'ticket': top_ticket,
+            'top_template': '-'.join(str(x) for x in self.top_template_),
+            'n_estimators': self.n_estimators,
+            'mean_se': self.mean_se_,
+            'template_usage': dict(template_usage),
+        }
+        return self
+
+    def predict_top_k(self, k: Optional[int] = None, voting: Optional[str] = None) -> List[int]:
+        if self.scores_df_ is None or self.top_template_ is None or self.color_scores_ is None:
+            raise RuntimeError("O modelo precisa ser ajustado com fit() primeiro.")
+        if k is None:
+            k = self.k_fit_
+        if k <= 0:
+            return []
+        n_dezenas = len(self.scores_df_)
+        k_eff = min(int(k), n_dezenas)
+
+        use_voting = voting or self.voting
+        col_map = {
+            'hybrid': 'escore_ensemble_gianella',
+            'soft': 'escore_soft',
+            'hard': 'taxa_votos',
+            'borda': 'escore_borda',
+        }
+        if use_voting not in col_map:
+            raise ValueError(f"Modo de votação inválido: {use_voting}")
+
+        score_col = col_map[use_voting]
+        aligned = self.scores_df_.sort_values('dezena')
+        scores_arr = aligned[score_col].to_numpy(dtype=float)
+
+        if use_voting == 'hybrid' and k_eff == self.k_fit_:
+            return _project_scores_onto_gianella_template(
+                scores_arr, self.color_scores_, self.top_template_, self.group_size_, k_eff
+            )
+        order = np.lexsort((np.arange(n_dezenas), -scores_arr))
+        return sorted(int(i) + 1 for i in order[:k_eff])
+
+    def get_scores_df(self) -> pd.DataFrame:
+        if self.scores_df_ is None:
+            raise RuntimeError("O modelo precisa ser ajustado com fit() primeiro.")
+        return self.scores_df_.copy()
+
+
+LotteryGianellaEnsembleModel = LotteryGianellaGeometryEnsembleModel
+
+
+class LotteryGianellaBayesGlobalEnsembleModel:
+    """
+    Método 41: Ensemble Dedicado do Método 5 (Gianella + Bayes Global).
+    Combina Amostragem Posterior Bayesiana Conjugada Beta-Binomial (Bootstrap de Dirichlet)
+    com a projeção multi-gabarito da Geometria do Acaso (Gianella, 2013):
+      1. Calcula a posteriori analítica Beta(alpha_0 + S_j, beta_0 + T - S_j) e os gabaritos
+         de cores exatos via `GianellaBayesHybridModel`.
+      2. Gera M réplicas via Bootstrap Bayesiano de Dirichlet w^(m) ~ Dirichlet(1,...,1),
+         amostrando theta_j^(m) ~ Beta(alpha_0 + sum w_t y_{t,j}, beta_0 + sum w_t (1 - y_{t,j})),
+         capturando simultaneamente incerteza amostral e incerteza epistêmica da posteriori.
+      3. Calcula a atividade posterior de cada cor c_g^(m) = sum_{j in D_g} theta_j^(m) e
+         projeta o escore híbrido (Gianella + Bayes Global) nas cotas do gabarito T_m sorteado
+         da distribuição multi-template.
+      4. Agrega votos rígidos (hard), média posterior (soft) e ranking Borda com estimativa
+         de erro padrão (mean_se_), mantendo suporte nativo a Mega-Sena, Lotofácil e Quina.
+    """
+
+    def __init__(self,
+                 n_estimators: int = 50,
+                 top_templates: int = 3,
+                 alpha_0: Optional[float] = None,
+                 beta_0: Optional[float] = None,
+                 dirichlet_concentration: float = 1.0,
+                 color_weight: float = 0.20,
+                 voting: str = 'hybrid',
+                 random_state: int = 42):
+        if n_estimators <= 0:
+            raise ValueError(f"n_estimators deve ser > 0. Recebido: {n_estimators}")
+        if top_templates <= 0:
+            raise ValueError(f"top_templates deve ser > 0. Recebido: {top_templates}")
+        if dirichlet_concentration <= 0.0:
+            raise ValueError(f"dirichlet_concentration deve ser > 0. Recebido: {dirichlet_concentration}")
+        if not (0.0 <= color_weight <= 1.0):
+            raise ValueError(f"color_weight deve estar em [0.0, 1.0]. Recebido: {color_weight}")
+        if voting not in ('hybrid', 'soft', 'hard', 'borda'):
+            raise ValueError(f"voting deve ser 'hybrid', 'soft', 'hard' ou 'borda'. Recebido: {voting}")
+
+        self.n_estimators = int(n_estimators)
+        self.top_templates = int(top_templates)
+        self.alpha_0 = None if alpha_0 is None else float(alpha_0)
+        self.beta_0 = None if beta_0 is None else float(beta_0)
+        self.dirichlet_concentration = float(dirichlet_concentration)
+        self.color_weight = float(color_weight)
+        self.voting = voting
+        self.random_state = int(random_state)
+
+        self.group_size_: int = 10
+        self.n_colors_: int = 6
+        self.k_fit_: int = 6
+        self.alpha_0_eff_: float = 1.0
+        self.beta_0_eff_: float = 1.0
+        self.template_df_: Optional[pd.DataFrame] = None
+        self.template_distribution_: List[Tuple[Tuple[int, ...], float]] = []
+        self.template_usage_: Dict[str, int] = {}
+        self.top_template_: Optional[Tuple[int, ...]] = None
+        self.posterior_mean_: Optional[np.ndarray] = None
+        self.posterior_std_: Optional[np.ndarray] = None
+        self.color_scores_: Optional[np.ndarray] = None
+        self.mean_se_: float = 0.0
+        self.scores_df_: Optional[pd.DataFrame] = None
+        self.top_ticket_metrics_: Dict[str, Any] = {}
+
+    def fit(self,
+            binary_matrix: np.ndarray,
+            cfg: Optional[Dict] = None) -> 'LotteryGianellaBayesGlobalEnsembleModel':
+        if not isinstance(binary_matrix, np.ndarray) or binary_matrix.ndim != 2 or binary_matrix.shape[0] < 1:
+            raise ValueError("binary_matrix deve ser uma matriz numpy 2D com pelo menos 1 concurso.")
+
+        n_draws, n_dezenas = binary_matrix.shape
+        if cfg is None:
+            k_eff = max(1, min(int(round(binary_matrix.sum(axis=1).mean())), n_dezenas))
+            req_group = 10 if n_dezenas % 10 == 0 else 5
+            a0 = 1.0 if self.alpha_0 is None else self.alpha_0
+            b0 = 1.0 if self.beta_0 is None else self.beta_0
+        else:
+            k_eff = int(cfg.get('k', 6))
+            req_group = int(cfg.get('gianella_group_size', 10))
+            a0 = float(cfg.get('alpha_0', 1.0)) if self.alpha_0 is None else self.alpha_0
+            b0 = float(cfg.get('beta_0', 1.0)) if self.beta_0 is None else self.beta_0
+        k_eff = min(max(1, k_eff), n_dezenas)
+
+        self.k_fit_ = k_eff
+        self.alpha_0_eff_ = a0
+        self.beta_0_eff_ = b0
+        self.group_size_ = _resolve_gianella_group_size(n_dezenas, req_group)
+        self.n_colors_ = n_dezenas // self.group_size_
+
+        ref_hybrid = GianellaBayesHybridModel(
+            n_dezenas=n_dezenas,
+            k=k_eff,
+            group_size=self.group_size_,
+            alpha_0=a0,
+            beta_0=b0,
+        )
+        ref_hybrid.fit(binary_matrix)
+        self.template_df_ = ref_hybrid.gianella_model_.get_template_stats_df()
+        self.top_template_ = tuple(int(x) for x in ref_hybrid.gianella_model_.top_template_)
+
+        s_counts = binary_matrix.sum(axis=0).astype(float)
+        alpha_post = a0 + s_counts
+        beta_post = b0 + float(n_draws) - s_counts
+        self.posterior_mean_ = alpha_post / np.maximum(alpha_post + beta_post, 1e-12)
+
+        top_df = self.template_df_.head(min(self.top_templates, len(self.template_df_))).copy()
+        templates = [tuple(int(x) for x in pt) for pt in top_df['part_tuple'].tolist()]
+        theo_probs = np.asarray(top_df['prob_teorica'].values, dtype=float)
+        theo_probs = theo_probs / max(float(theo_probs.sum()), 1e-12)
+        emp_counts = np.asarray(top_df['ocorrencias'].values, dtype=float)
+        emp_smooth = (emp_counts + 1.0) / float(max(1, n_draws) + len(templates))
+        emp_smooth = emp_smooth / max(float(emp_smooth.sum()), 1e-12)
+        t_probs = 0.70 * theo_probs + 0.30 * emp_smooth
+        t_probs = t_probs / max(float(t_probs.sum()), 1e-12)
+        self.template_distribution_ = [(t, float(p)) for t, p in zip(templates, t_probs)]
+
+        rng = np.random.default_rng(self.random_state)
+        bm_float = binary_matrix.astype(float)
+        dir_alpha_vec = np.full(n_draws, self.dirichlet_concentration, dtype=float)
+
+        theta_members = np.zeros((self.n_estimators, n_dezenas), dtype=float)
+        hybrid_members = np.zeros((self.n_estimators, n_dezenas), dtype=float)
+        color_members = np.zeros((self.n_estimators, self.n_colors_), dtype=float)
+        hard_votes = np.zeros(n_dezenas, dtype=float)
+        borda_acc = np.zeros(n_dezenas, dtype=float)
+        template_usage: Dict[str, int] = {}
+
+        denom_borda = float(max(1, n_dezenas - 1))
+        for m in range(self.n_estimators):
+            if m == 0:
+                w = np.full(n_draws, float(n_draws) / float(n_draws), dtype=float)
+                theta_m = self.posterior_mean_.copy()
+            else:
+                w = rng.dirichlet(dir_alpha_vec) * float(n_draws)
+                s_w = w @ bm_float
+                a_m = np.maximum(a0 + s_w, 1e-3)
+                b_m = np.maximum(b0 + float(n_draws) - s_w, 1e-3)
+                theta_m = rng.beta(a_m, b_m)
+
+            c_scores = np.array([
+                float(theta_m[c * self.group_size_:(c + 1) * self.group_size_].sum())
+                for c in range(self.n_colors_)
+            ], dtype=float)
+            c_norm = _min_max_scale(c_scores)
+            c_expanded = np.repeat(c_norm, self.group_size_)[:n_dezenas]
+            t_norm = _min_max_scale(theta_m)
+            comb_m = (1.0 - self.color_weight) * t_norm + self.color_weight * c_expanded
+
+            if m == 0 or len(templates) == 1:
+                tmpl = templates[0]
+            else:
+                t_idx = int(rng.choice(len(templates), p=t_probs))
+                tmpl = templates[t_idx]
+            t_key = '-'.join(str(x) for x in tmpl)
+            template_usage[t_key] = template_usage.get(t_key, 0) + 1
+
+            theta_members[m] = theta_m
+            hybrid_members[m] = comb_m
+            color_members[m] = c_scores
+
+            ticket_m = _project_scores_onto_gianella_template(
+                comb_m, c_scores, tmpl, self.group_size_, k_eff
+            )
+            for d in ticket_m:
+                hard_votes[d - 1] += 1.0
+
+            order = np.lexsort((np.arange(n_dezenas), -comb_m))
+            for rank_pos, d_idx in enumerate(order):
+                borda_acc[d_idx] += float(n_dezenas - 1 - rank_pos) / denom_borda
+
+        post_sample_mean = theta_members.mean(axis=0)
+        self.posterior_std_ = theta_members.std(axis=0, ddof=0)
+        self.mean_se_ = float(self.posterior_std_.mean() / np.sqrt(float(self.n_estimators)))
+        self.color_scores_ = color_members.mean(axis=0)
+        self.template_usage_ = template_usage
+
+        soft_mean = _min_max_scale(hybrid_members.mean(axis=0))
+        hard_rate = hard_votes / float(self.n_estimators)
+        borda_mean = borda_acc / float(self.n_estimators)
+        hybrid_score = 0.45 * soft_mean + 0.35 * hard_rate + 0.20 * borda_mean
+
+        dezenas = np.arange(1, n_dezenas + 1)
+        cor_ids = (dezenas - 1) // self.group_size_
+        df_scores = pd.DataFrame({
+            'dezena': dezenas,
+            'cor_gianella': cor_ids,
+            'posteriori_analitica': self.posterior_mean_,
+            'posteriori_mc_media': post_sample_mean,
+            'posteriori_mc_std': self.posterior_std_,
+            'escore_soft': soft_mean,
+            'votos_bootstrap': hard_votes.astype(int),
+            'taxa_votos': hard_rate,
+            'escore_borda': borda_mean,
+            'escore_ensemble_gb': hybrid_score,
+        }).sort_values(
+            ['escore_ensemble_gb', 'taxa_votos', 'dezena'],
+            ascending=[False, False, True],
+        ).reset_index(drop=True)
+        self.scores_df_ = df_scores
+
+        top_ticket = self.predict_top_k(k_eff)
+        self.top_ticket_metrics_ = {
+            'ticket': top_ticket,
+            'top_template': '-'.join(str(x) for x in self.top_template_),
+            'n_estimators': self.n_estimators,
+            'alpha_0': self.alpha_0_eff_,
+            'beta_0': self.beta_0_eff_,
+            'mean_se': self.mean_se_,
+            'template_usage': dict(template_usage),
+        }
+        return self
+
+    def predict_top_k(self, k: Optional[int] = None, voting: Optional[str] = None) -> List[int]:
+        if self.scores_df_ is None or self.top_template_ is None or self.color_scores_ is None:
+            raise RuntimeError("O modelo precisa ser ajustado com fit() primeiro.")
+        if k is None:
+            k = self.k_fit_
+        if k <= 0:
+            return []
+        n_dezenas = len(self.scores_df_)
+        k_eff = min(int(k), n_dezenas)
+
+        use_voting = voting or self.voting
+        col_map = {
+            'hybrid': 'escore_ensemble_gb',
+            'soft': 'escore_soft',
+            'hard': 'taxa_votos',
+            'borda': 'escore_borda',
+        }
+        if use_voting not in col_map:
+            raise ValueError(f"Modo de votação inválido: {use_voting}")
+
+        score_col = col_map[use_voting]
+        aligned = self.scores_df_.sort_values('dezena')
+        scores_arr = aligned[score_col].to_numpy(dtype=float)
+
+        if use_voting == 'hybrid' and k_eff == self.k_fit_:
+            return _project_scores_onto_gianella_template(
+                scores_arr, self.color_scores_, self.top_template_, self.group_size_, k_eff
+            )
+        order = np.lexsort((np.arange(n_dezenas), -scores_arr))
+        return sorted(int(i) + 1 for i in order[:k_eff])
+
+    def get_scores_df(self) -> pd.DataFrame:
+        if self.scores_df_ is None:
+            raise RuntimeError("O modelo precisa ser ajustado com fit() primeiro.")
+        return self.scores_df_.copy()
+
+
+LotteryGianellaBayesEnsembleModel = LotteryGianellaBayesGlobalEnsembleModel
+
+
+class LotteryGianellaHeterogeneousEnsembleModel:
+    """
+    Método 42: Ensemble Heterogêneo de Gianella (Multi-Família Projetado).
+    Diferente dos ensembles homogêneos (M40 e M41), cada membro aplica a projeção
+    combinatória de Renato Gianella (2013) a uma **família distinta** de modelo do projeto:
+      - Camada 1 (Diversidade Real): Extrai escores normalizados de 12 especialistas
+        heterogêneos (Bayes Global, Bayes Adaptativo, ML Regressão Logística,
+        Freq/Atraso Balanceado, Freq/Atraso Momentum, Bagging, Pasting, AdaBoost,
+        Gradient Boosting, Logit GB, Stacking e Causal Nobre-Stephens M39).
+      - Projeção Individual (`Gianella ∘ Método_i`): Cada especialista i tem sua atividade
+        de cores c_{i,g} calculada a partir dos próprios escores e é projetado nas cotas
+        exatas do gabarito diofantino ótimo T* de Gianella, gerando um bilhete especialista A_i.
+      - Camada 2 (Agregação + Validação Estrutural TCL): Agrega votos rígidos (hard),
+        média de probabilidades (soft) e ranking Borda dos especialistas projetados,
+        projeta o bilhete final nas cotas de Gianella e valida faixa central da Soma (TCL)
+        e equilíbrio Par/Ímpar.
+    """
+
+    def __init__(self,
+                 color_weight: float = 0.20,
+                 tcl_z_bound: float = 1.35,
+                 use_structural_filter: bool = True,
+                 voting: str = 'hybrid',
+                 random_state: int = 42):
+        if not (0.0 <= color_weight <= 1.0):
+            raise ValueError(f"color_weight deve estar em [0.0, 1.0]. Recebido: {color_weight}")
+        if tcl_z_bound <= 0.0:
+            raise ValueError(f"tcl_z_bound deve ser > 0. Recebido: {tcl_z_bound}")
+        if voting not in ('hybrid', 'soft', 'hard', 'borda'):
+            raise ValueError(f"voting deve ser 'hybrid', 'soft', 'hard' ou 'borda'. Recebido: {voting}")
+
+        self.color_weight = float(color_weight)
+        self.tcl_z_bound = float(tcl_z_bound)
+        self.use_structural_filter = bool(use_structural_filter)
+        self.voting = voting
+        self.random_state = int(random_state)
+
+        self.group_size_: int = 10
+        self.n_colors_: int = 6
+        self.k_fit_: int = 6
+        self.top_template_: Optional[Tuple[int, ...]] = None
+        self.template_df_: Optional[pd.DataFrame] = None
+        self.specialist_names_: List[str] = []
+        self.specialist_tickets_: Dict[str, List[int]] = {}
+        self.color_scores_: Optional[np.ndarray] = None
+        self.sum_bounds_: Tuple[float, float] = (0.0, 0.0)
+        self.even_bounds_: Tuple[int, int] = (0, 0)
+        self.scores_df_: Optional[pd.DataFrame] = None
+        self.top_ticket_metrics_: Dict[str, Any] = {}
+
+    def _compute_structural_bounds(self, n_dezenas: int, k: int) -> Tuple[Tuple[float, float], Tuple[int, int]]:
+        k_eff = min(max(1, int(k)), int(n_dezenas))
+        mu_sum = float(k_eff) * float(n_dezenas + 1) / 2.0
+        var_sum = float(k_eff) * float((n_dezenas + 1) * max(0, n_dezenas - k_eff)) / 12.0
+        sigma_sum = float(np.sqrt(max(var_sum, 1.0)))
+        sum_low = mu_sum - self.tcl_z_bound * sigma_sum
+        sum_high = mu_sum + self.tcl_z_bound * sigma_sum
+
+        exp_even = float(k_eff) * (float(n_dezenas // 2) / float(max(1, n_dezenas)))
+        tol_even = max(1, int(round(0.22 * k_eff)))
+        even_low = max(0, int(np.floor(exp_even)) - tol_even)
+        even_high = min(k_eff, int(np.ceil(exp_even)) + tol_even)
+        return (sum_low, sum_high), (even_low, even_high)
+
+    @staticmethod
+    def _extract_model_score_vector(model_obj: Any, n_dezenas: int) -> Optional[np.ndarray]:
+        """Extrai um vetor alinhado (dezena 1..N) de escores finitos de um modelo ajustado."""
+        if model_obj is None:
+            return None
+        try:
+            if hasattr(model_obj, 'get_scores_df'):
+                df_s = model_obj.get_scores_df()
+                if 'dezena' in df_s.columns:
+                    df_s = df_s.sort_values('dezena')
+                    num_cols = [
+                        c for c in df_s.columns
+                        if c not in ('dezena', 'cor_gianella', 'votos_bootstrap', 'votos_comite', 'rank')
+                        and pd.api.types.is_numeric_dtype(df_s[c])
+                    ]
+                    if num_cols:
+                        # Preferir última coluna de escore composto / agregado
+                        pref_order = [
+                            'escore_causal_propensao',
+                            'probabilidade_posterior',
+                            'esperanca_posteriori',
+                            'escore_combinado',
+                            'prob_calibrada',
+                            'score',
+                            'escore_final',
+                            'escore_hibrido',
+                        ]
+                        col = next((p for p in pref_order if p in num_cols), num_cols[-1])
+                        vec = df_s[col].to_numpy(dtype=float)
+                        if len(vec) == n_dezenas and np.all(np.isfinite(vec)):
+                            return _min_max_scale(vec)
+            if hasattr(model_obj, 'get_posterior_df'):
+                df_p = model_obj.get_posterior_df().sort_values('dezena')
+                if 'esperanca_posteriori' in df_p.columns:
+                    vec = df_p['esperanca_posteriori'].to_numpy(dtype=float)
+                    if len(vec) == n_dezenas and np.all(np.isfinite(vec)):
+                        return _min_max_scale(vec)
+            if hasattr(model_obj, 'scores_') and model_obj.scores_ is not None:
+                vec = np.asarray(model_obj.scores_, dtype=float).ravel()
+                if len(vec) == n_dezenas and np.all(np.isfinite(vec)):
+                    return _min_max_scale(vec)
+        except Exception:
+            return None
+        return None
+
+    def _validate_and_adjust_ticket(self,
+                                    ranked_scores: np.ndarray,
+                                    base_ticket: List[int],
+                                    k: int) -> List[int]:
+        """Valida TCL soma e paridade; faz até 1-swap dentro do mesmo gabarito de cor se necessário."""
+        sum_low, sum_high = self.sum_bounds_
+        even_low, even_high = self.even_bounds_
+
+        def _viol(t: List[int]) -> float:
+            s = sum(t)
+            e = sum(1 for d in t if d % 2 == 0)
+            return max(0.0, sum_low - s) + max(0.0, s - sum_high) + 20.0 * (max(0, even_low - e) + max(0, e - even_high))
+
+        best_t = sorted(base_ticket)
+        best_v = _viol(best_t)
+        if best_v == 0.0:
+            return best_t
+
+        n_dezenas = len(ranked_scores)
+        t_set = set(best_t)
+        for out_d in sorted(best_t, key=lambda d: ranked_scores[d - 1]):
+            c_idx = (out_d - 1) // self.group_size_
+            start_d = c_idx * self.group_size_ + 1
+            end_d = min((c_idx + 1) * self.group_size_, n_dezenas)
+            cands = [d for d in range(start_d, end_d + 1) if d not in t_set]
+            for in_d in sorted(cands, key=lambda d: ranked_scores[d - 1], reverse=True):
+                cand_t = sorted((t_set - {out_d}) | {in_d})
+                v = _viol(cand_t)
+                if v < best_v:
+                    best_v = v
+                    best_t = cand_t
+                    if best_v == 0.0:
+                        return best_t
+        return best_t
+
+    def fit(self,
+            binary_matrix: np.ndarray,
+            cfg: Optional[Dict] = None,
+            base_signals: Optional[Dict[str, Any]] = None,
+            trained_ensembles: Optional[Dict[str, Any]] = None) -> 'LotteryGianellaHeterogeneousEnsembleModel':
+        if not isinstance(binary_matrix, np.ndarray) or binary_matrix.ndim != 2 or binary_matrix.shape[0] < 1:
+            raise ValueError("binary_matrix deve ser uma matriz numpy 2D com pelo menos 1 concurso.")
+
+        n_draws, n_dezenas = binary_matrix.shape
+        if cfg is None:
+            k_eff = max(1, min(int(round(binary_matrix.sum(axis=1).mean())), n_dezenas))
+            req_group = 10 if n_dezenas % 10 == 0 else 5
+            cfg_eff = {
+                'n_dezenas': n_dezenas,
+                'k': k_eff,
+                'alpha_0': 1.0,
+                'beta_0': max(1.0, float(n_dezenas - k_eff) / float(max(1, k_eff))),
+                'gianella_group_size': req_group,
+            }
+        else:
+            cfg_eff = dict(cfg)
+            k_eff = int(cfg_eff.get('k', 6))
+            req_group = int(cfg_eff.get('gianella_group_size', 10))
+        k_eff = min(max(1, k_eff), n_dezenas)
+
+        self.k_fit_ = k_eff
+        self.group_size_ = _resolve_gianella_group_size(n_dezenas, req_group)
+        self.n_colors_ = n_dezenas // self.group_size_
+        self.sum_bounds_, self.even_bounds_ = self._compute_structural_bounds(n_dezenas, k_eff)
+
+        g_ref = GianellaColorTemplateModel(
+            n_dezenas=n_dezenas,
+            k=k_eff,
+            group_size=self.group_size_,
+            random_state=self.random_state,
+        )
+        g_ref.fit(binary_matrix)
+        self.template_df_ = g_ref.get_template_stats_df()
+        self.top_template_ = tuple(int(x) for x in g_ref.top_template_)
+
+        # Coleta/treina especialistas heterogêneos
+        signals_dict: Dict[str, np.ndarray] = {}
+        base_signals = base_signals or {}
+        trained_ensembles = trained_ensembles or {}
+
+        # Famílias base (M1, M2, M3)
+        for key, fn_name in [
+            ('bayes_global', 'bayes_global'),
+            ('bayes_adaptive', 'bayes_adaptive'),
+            ('ml_logreg', 'logistic_regression'),
+            ('freq_balanced', 'balanced'),
+            ('freq_momentum', 'momentum'),
+        ]:
+            vec = None
+            if key == 'bayes_global' and 'm3_static' in base_signals:
+                vec = self._extract_model_score_vector(base_signals['m3_static'], n_dezenas)
+            elif key == 'bayes_adaptive' and 'm3_dyn' in base_signals:
+                vec = self._extract_model_score_vector(base_signals['m3_dyn'], n_dezenas)
+            elif key == 'ml_logreg' and 'm2' in base_signals:
+                vec = self._extract_model_score_vector(base_signals['m2'], n_dezenas)
+            if vec is None:
+                try:
+                    raw = _extract_base_model_scores(fn_name, binary_matrix, cfg_eff, random_state=self.random_state)
+                    if raw is not None and len(raw) == n_dezenas and np.all(np.isfinite(raw)):
+                        vec = _min_max_scale(np.asarray(raw, dtype=float))
+                except Exception:
+                    vec = None
+            if vec is not None:
+                signals_dict[key] = vec
+
+        # Famílias de Ensembles & Causal (M20, M21, M22, M23, M25, M27, M39)
+        ens_specs = [
+            ('bagging', lambda: LotteryBaggingModel(n_estimators=10, random_state=self.random_state).fit(binary_matrix, cfg=cfg_eff)),
+            ('pasting', lambda: LotteryPastingModel(n_estimators=10, random_state=self.random_state).fit(binary_matrix, cfg=cfg_eff)),
+            ('adaboost', lambda: LotteryAdaBoostModel(n_estimators=10, random_state=self.random_state).fit(binary_matrix, cfg=cfg_eff)),
+            ('gradboost', lambda: LotteryGradientBoostingModel(n_estimators=10, random_state=self.random_state).fit(binary_matrix, cfg=cfg_eff)),
+            ('logit_gb', lambda: LotteryLogitGradientBoostingModel(n_estimators=10, random_state=self.random_state).fit(binary_matrix, cfg=cfg_eff)),
+            ('stacking', lambda: LotteryStackingModel(holdout_ratio=0.25, random_state=self.random_state).fit(binary_matrix, cfg=cfg_eff)),
+            ('causal_m39', lambda: LotteryCausalPropensityModel(n_bootstrap=25, random_state=self.random_state).fit(binary_matrix, cfg=cfg_eff)),
+        ]
+        for key, factory in ens_specs:
+            obj = trained_ensembles.get(key)
+            if obj is None and key in base_signals:
+                obj = base_signals[key]
+            vec = self._extract_model_score_vector(obj, n_dezenas)
+            if vec is None and not trained_ensembles:
+                try:
+                    vec = self._extract_model_score_vector(factory(), n_dezenas)
+                except Exception:
+                    vec = None
+            if vec is not None:
+                signals_dict[key] = vec
+
+        # Fallback seguro caso algum conjunto mínimo de dados impeça estimadores avançados
+        if not signals_dict:
+            freq_vec = _min_max_scale(binary_matrix.mean(axis=0).astype(float))
+            signals_dict['freq_fallback'] = freq_vec
+
+        self.specialist_names_ = list(signals_dict.keys())
+        n_spec = len(self.specialist_names_)
+
+        soft_members = np.zeros((n_spec, n_dezenas), dtype=float)
+        color_members = np.zeros((n_spec, self.n_colors_), dtype=float)
+        hard_votes = np.zeros(n_dezenas, dtype=float)
+        borda_acc = np.zeros(n_dezenas, dtype=float)
+        spec_tickets: Dict[str, List[int]] = {}
+        denom_borda = float(max(1, n_dezenas - 1))
+
+        for i, s_name in enumerate(self.specialist_names_):
+            s_vec = signals_dict[s_name]
+            c_scores = np.array([
+                float(s_vec[c * self.group_size_:(c + 1) * self.group_size_].mean())
+                for c in range(self.n_colors_)
+            ], dtype=float)
+            c_norm = _min_max_scale(c_scores)
+            c_expanded = np.repeat(c_norm, self.group_size_)[:n_dezenas]
+            comb_i = (1.0 - self.color_weight) * s_vec + self.color_weight * c_expanded
+
+            ticket_i = _project_scores_onto_gianella_template(
+                comb_i, c_scores, self.top_template_, self.group_size_, k_eff
+            )
+            spec_tickets[s_name] = ticket_i
+            soft_members[i] = comb_i
+            color_members[i] = c_scores
+            for d in ticket_i:
+                hard_votes[d - 1] += 1.0
+
+            order = np.lexsort((np.arange(n_dezenas), -comb_i))
+            for rank_pos, d_idx in enumerate(order):
+                borda_acc[d_idx] += float(n_dezenas - 1 - rank_pos) / denom_borda
+
+        self.specialist_tickets_ = spec_tickets
+        self.color_scores_ = color_members.mean(axis=0)
+        soft_mean = _min_max_scale(soft_members.mean(axis=0))
+        hard_rate = hard_votes / float(n_spec)
+        borda_mean = borda_acc / float(n_spec)
+        hybrid_score = 0.40 * soft_mean + 0.40 * hard_rate + 0.20 * borda_mean
+
+        dezenas = np.arange(1, n_dezenas + 1)
+        cor_ids = (dezenas - 1) // self.group_size_
+        self.scores_df_ = pd.DataFrame({
+            'dezena': dezenas,
+            'cor_gianella': cor_ids,
+            'escore_soft': soft_mean,
+            'votos_especialistas': hard_votes.astype(int),
+            'taxa_votos': hard_rate,
+            'escore_borda': borda_mean,
+            'escore_ensemble_hetero': hybrid_score,
+        }).sort_values(
+            ['escore_ensemble_hetero', 'taxa_votos', 'dezena'],
+            ascending=[False, False, True],
+        ).reset_index(drop=True)
+
+        top_ticket = self.predict_top_k(k_eff)
+        s_val = int(sum(top_ticket))
+        e_val = int(sum(1 for d in top_ticket if d % 2 == 0))
+        self.top_ticket_metrics_ = {
+            'ticket': top_ticket,
+            'top_template': '-'.join(str(x) for x in self.top_template_),
+            'n_specialists': n_spec,
+            'sum': s_val,
+            'sum_bounds': tuple(round(float(x), 2) for x in self.sum_bounds_),
+            'passes_tcl_sum': bool(self.sum_bounds_[0] <= s_val <= self.sum_bounds_[1]),
+            'evens': e_val,
+            'even_bounds': self.even_bounds_,
+            'passes_parity': bool(self.even_bounds_[0] <= e_val <= self.even_bounds_[1]),
+        }
+        return self
+
+    def predict_top_k(self, k: Optional[int] = None, voting: Optional[str] = None) -> List[int]:
+        if self.scores_df_ is None or self.top_template_ is None or self.color_scores_ is None:
+            raise RuntimeError("O modelo precisa ser ajustado com fit() primeiro.")
+        if k is None:
+            k = self.k_fit_
+        if k <= 0:
+            return []
+        n_dezenas = len(self.scores_df_)
+        k_eff = min(int(k), n_dezenas)
+
+        use_voting = voting or self.voting
+        col_map = {
+            'hybrid': 'escore_ensemble_hetero',
+            'soft': 'escore_soft',
+            'hard': 'taxa_votos',
+            'borda': 'escore_borda',
+        }
+        if use_voting not in col_map:
+            raise ValueError(f"Modo de votação inválido: {use_voting}")
+
+        aligned = self.scores_df_.sort_values('dezena')
+        scores_arr = aligned[col_map[use_voting]].to_numpy(dtype=float)
+
+        if use_voting == 'hybrid' and k_eff == self.k_fit_:
+            base_t = _project_scores_onto_gianella_template(
+                scores_arr, self.color_scores_, self.top_template_, self.group_size_, k_eff
+            )
+            if self.use_structural_filter:
+                return self._validate_and_adjust_ticket(scores_arr, base_t, k_eff)
+            return base_t
+        order = np.lexsort((np.arange(n_dezenas), -scores_arr))
+        return sorted(int(i) + 1 for i in order[:k_eff])
+
+    def get_scores_df(self) -> pd.DataFrame:
+        if self.scores_df_ is None:
+            raise RuntimeError("O modelo precisa ser ajustado com fit() primeiro.")
+        return self.scores_df_.copy()
+
+
+LotteryGianellaHeteroEnsembleModel = LotteryGianellaHeterogeneousEnsembleModel
+
+
 class LotteryResidualCyclingGradientBoostingModel:
 
     """
@@ -11091,6 +11952,73 @@ def predict_causal_propensity(binary_matrix: np.ndarray,
     return model.predict_top_k(k_actual)
 
 
+def predict_gianella_geometry_ensemble(binary_matrix: np.ndarray,
+                                       cfg: Dict,
+                                       k: Optional[int] = None,
+                                       n_estimators: int = 50,
+                                       top_templates: int = 3,
+                                       sample_ratio: float = 0.85,
+                                       bootstrap: bool = True,
+                                       voting: str = 'hybrid',
+                                       random_state: int = 42) -> List[int]:
+    """Predição direta das top K dezenas via Ensemble de Gianella (Método 40)."""
+    k_actual = cfg['k'] if k is None else k
+    model = LotteryGianellaGeometryEnsembleModel(
+        n_estimators=n_estimators,
+        top_templates=top_templates,
+        sample_ratio=sample_ratio,
+        bootstrap=bootstrap,
+        voting=voting,
+        random_state=random_state,
+    )
+    model.fit(binary_matrix, cfg=cfg)
+    return model.predict_top_k(k_actual)
+
+
+def predict_gianella_bayes_global_ensemble(binary_matrix: np.ndarray,
+                                           cfg: Dict,
+                                           k: Optional[int] = None,
+                                           n_estimators: int = 50,
+                                           top_templates: int = 3,
+                                           dirichlet_concentration: float = 1.0,
+                                           color_weight: float = 0.20,
+                                           voting: str = 'hybrid',
+                                           random_state: int = 42) -> List[int]:
+    """Predição direta das top K dezenas via Ensemble de Gianella + Bayes Global (Método 41)."""
+    k_actual = cfg['k'] if k is None else k
+    model = LotteryGianellaBayesGlobalEnsembleModel(
+        n_estimators=n_estimators,
+        top_templates=top_templates,
+        dirichlet_concentration=dirichlet_concentration,
+        color_weight=color_weight,
+        voting=voting,
+        random_state=random_state,
+    )
+    model.fit(binary_matrix, cfg=cfg)
+    return model.predict_top_k(k_actual)
+
+
+def predict_gianella_heterogeneous_ensemble(binary_matrix: np.ndarray,
+                                            cfg: Dict,
+                                            k: Optional[int] = None,
+                                            color_weight: float = 0.20,
+                                            use_structural_filter: bool = True,
+                                            voting: str = 'hybrid',
+                                            base_signals: Optional[Dict[str, Any]] = None,
+                                            trained_ensembles: Optional[Dict[str, Any]] = None,
+                                            random_state: int = 42) -> List[int]:
+    """Predição direta das top K dezenas via Ensemble Heterogêneo de Gianella (Método 42)."""
+    k_actual = cfg['k'] if k is None else k
+    model = LotteryGianellaHeterogeneousEnsembleModel(
+        color_weight=color_weight,
+        use_structural_filter=use_structural_filter,
+        voting=voting,
+        random_state=random_state,
+    )
+    model.fit(binary_matrix, cfg=cfg, base_signals=base_signals, trained_ensembles=trained_ensembles)
+    return model.predict_top_k(k_actual)
+
+
 
 def compare_committee_sizes(binary_matrix: np.ndarray,
                             cfg: Dict,
@@ -11628,6 +12556,29 @@ def run_all_lottery_methods(filepath: str,
     m_causal_propensity.fit(binary_matrix, cfg=cfg)
     pred_causal_propensity = m_causal_propensity.predict_top_k(k)
 
+    # 40. Método 40: Ensemble Dedicado do Método 4 (Gianella - Geometria do Acaso)
+    m_gianella_geom_ens = LotteryGianellaGeometryEnsembleModel(n_estimators=50, random_state=42)
+    m_gianella_geom_ens.fit(binary_matrix, cfg=cfg)
+    pred_gianella_geom_ens = m_gianella_geom_ens.predict_top_k(k)
+
+    # 41. Método 41: Ensemble Dedicado do Método 5 (Gianella + Bayes Global)
+    m_gianella_bayes_global_ens = LotteryGianellaBayesGlobalEnsembleModel(n_estimators=50, random_state=42)
+    m_gianella_bayes_global_ens.fit(binary_matrix, cfg=cfg)
+    pred_gianella_bayes_global_ens = m_gianella_bayes_global_ens.predict_top_k(k)
+
+    # 42. Método 42: Ensemble Heterogêneo de Gianella (Gianella o Método_i para 12 famílias)
+    base_signals_m42 = {
+        'm2': m2,
+        'm3_static': m3_static,
+        'm3_dyn': m3_dyn,
+        'causal_m39': m_causal_propensity,
+    }
+    m_gianella_hetero_ens = LotteryGianellaHeterogeneousEnsembleModel(random_state=42)
+    m_gianella_hetero_ens.fit(
+        binary_matrix, cfg=cfg, base_signals=base_signals_m42, trained_ensembles=trained_ensembles_dict
+    )
+    pred_gianella_hetero_ens = m_gianella_hetero_ens.predict_top_k(k)
+
 
 
     predictions_ensemble = {
@@ -11667,7 +12618,10 @@ def run_all_lottery_methods(filepath: str,
         'Ensemble Comitê Profundo Multi-Família (M=100)': pred_deep_committee_100,
         'Ensemble Comitê de Gianella (M=100)': pred_gianella_committee_100,
         'Ensemble Super-Comitê de Elite (M=100)': pred_elite_committee_100,
-        'Ensemble Causal Propensão (Nobre-Stephens)': pred_causal_propensity
+        'Ensemble Causal Propensão (Nobre-Stephens)': pred_causal_propensity,
+        'Ensemble Gianella Geometria do Acaso': pred_gianella_geom_ens,
+        'Ensemble Gianella + Bayes Global': pred_gianella_bayes_global_ens,
+        'Ensemble Heterogêneo de Gianella': pred_gianella_hetero_ens
 
     }
 
@@ -11766,6 +12720,9 @@ def run_all_lottery_methods(filepath: str,
         predictions['Metodo 37 (Ensemble Comite de Gianella - M=100)'] = pred_gianella_committee_100
         predictions['Metodo 38 (Ensemble Super-Comite de Elite - M=100)'] = pred_elite_committee_100
         predictions['Metodo 39 (Ensemble Causal Propensao - Nobre-Stephens)'] = pred_causal_propensity
+        predictions['Metodo 40 (Ensemble Gianella - Geometria do Acaso)'] = pred_gianella_geom_ens
+        predictions['Metodo 41 (Ensemble Gianella + Bayes Global)'] = pred_gianella_bayes_global_ens
+        predictions['Metodo 42 (Ensemble Heterogeneo de Gianella)'] = pred_gianella_hetero_ens
 
 
 
@@ -11845,6 +12802,9 @@ def run_all_lottery_methods(filepath: str,
         'm_gianella_committee_100': m_gianella_committee_100,
         'm_elite_committee_100': m_elite_committee_100,
         'm_causal_propensity': m_causal_propensity,
+        'm_gianella_geom_ens': m_gianella_geom_ens,
+        'm_gianella_bayes_global_ens': m_gianella_bayes_global_ens,
+        'm_gianella_hetero_ens': m_gianella_hetero_ens,
 
         'pred_consenso': pred_consenso,
 
