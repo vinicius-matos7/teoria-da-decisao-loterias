@@ -208,7 +208,7 @@ Ao ponderar as probabilidades a posteriori de múltiplos estimadores complementa
 
 
 
-Cada notebook executa e compara **4 abordagens metodológicas**:
+Cada notebook executa e compara **39 métodos numerados** (43 entradas em `predictions`), organizados em abordagens estatísticas, de ML, Bayesianas, combinatórias, híbridas, ensembles e causalidade:
 
 
 
@@ -334,11 +334,11 @@ decision/
 
 ├── excel/                # Bases de dados oficiais atualizadas (.xlsx e .csv)
 
-│   ├── mega_sena_asloterias_ate_concurso_3080_sorteio.xlsx
+│   ├── mega_sena_asloterias_ate_concurso_3099_sorteio.xlsx
 
-│   ├── loto_facil_asloterias_ate_concurso_3819_sorteio.xlsx
+│   ├── loto_facil_asloterias_ate_concurso_3863_sorteio.xlsx
 
-│   ├── quina_asloterias_ate_concurso_7157_sorteio.xlsx
+│   ├── quina_asloterias_ate_concurso_7195_sorteio.xlsx
 
 │   └── historico_acertos_modelos.xlsx # Registro consolidado de acertos dos modelos
 
@@ -350,13 +350,19 @@ decision/
 
 │   ├── lotofacil_avaliacao_acertos_erros.png
 
+│   ├── lotofacil_ranking_performance.png
+
 │   ├── mega_sena_dashboard_decisao.png
 
 │   ├── mega_sena_avaliacao_acertos_erros.png
 
+│   ├── mega_sena_ranking_performance.png
+
 │   ├── quina_dashboard_decisao.png
 
-│   └── quina_avaliacao_acertos_erros.png
+│   ├── quina_avaliacao_acertos_erros.png
+
+│   └── quina_ranking_performance.png
 
 │
 
@@ -378,9 +384,15 @@ decision/
 
 │
 
-├── scripts/              # Rotinas operacionais e agendamentos de atualização (locais)
+├── scripts/              # Rotinas operacionais locais + gerador AST versionado
 
-└── mega_sena_models.py   # Motor analítico em Python com todos os modelos probabilísticos
+│   └── sync_notebooks_code.py  # Sincroniza o código dos métodos nos 3 notebooks
+
+│
+
+├── mega_sena_models.py         # Motor analítico em Python com os métodos 1 a 39
+
+└── metodo_39_nobre_stephens.py # Script dedicado do Método 39 (Nobre-Stephens)
 
 ```
 

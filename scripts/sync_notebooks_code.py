@@ -22,7 +22,6 @@ import argparse
 import ast
 import hashlib
 import json
-import os
 import re
 import sys
 from pathlib import Path
@@ -377,7 +376,7 @@ def _clean_setup_imports(source: str) -> str:
     return source[: match.start()] + prefix + formatted_body + suffix + source[match.end() :]
 
 
-def _build_appendix_cells(nb_name: str, symbols: Dict[str, str], metodo39_src: str) -> List[dict]:
+def _build_appendix_cells(nb_name: str, symbols: Dict[str, str]) -> List[dict]:
     cells: List[dict] = []
 
     toc_lines = [
@@ -516,7 +515,7 @@ def _preserve_existing_execution_state(new_cells: List[dict], old_by_id: Dict[st
             cell["outputs"] = old.get("outputs", [])
 
 
-def _sync_single_notebook(nb_path: Path, symbols: Dict[str, str], metodo39_src: str, check_only: bool = False) -> bool:
+def _sync_single_notebook(nb_path: Path, symbols: Dict[str, str], check_only: bool = False) -> bool:
     """Sincroniza um único notebook. Retorna True se houve mudança (ou se --check detectou divergência)."""
     nb_name = nb_path.name
     original_text = nb_path.read_text(encoding="utf-8")
@@ -561,7 +560,7 @@ def _sync_single_notebook(nb_path: Path, symbols: Dict[str, str], metodo39_src: 
             base_cells.extend(virada_cells)
 
     # 4. Acrescenta o Apêndice Técnico com o código-fonte completo dos métodos
-    appendix_cells = _build_appendix_cells(nb_name, symbols, metodo39_src)
+    appendix_cells = _build_appendix_cells(nb_name, symbols)
     _preserve_existing_execution_state(appendix_cells, old_by_id)
     new_cells = base_cells + appendix_cells
 
@@ -599,7 +598,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     _, symbols = _extract_top_level_symbols(MODELS_FILE)
     _validate_symbol_coverage(symbols)
-    metodo39_src = METODO39_FILE.read_text(encoding="utf-8")
 
     any_changed = False
     for nb_name in TARGET_NOTEBOOKS:
@@ -607,7 +605,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if not nb_path.exists():
             print(f"[AVISO] Notebook não encontrado: {nb_path}", file=sys.stderr)
             continue
-        changed = _sync_single_notebook(nb_path, symbols, metodo39_src, check_only=args.check)
+        changed = _sync_single_notebook(nb_path, symbols, check_only=args.check)
         status = "DESATUALIZADO" if (changed and args.check) else ("ATUALIZADO" if changed else "OK (sem mudanças)")
         print(f"[{status}] {nb_name}")
         any_changed = any_changed or changed
