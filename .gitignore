@@ -41,6 +41,7 @@ logs/
 scratch*
 
 
-# Scripts operacionais e de agendamento locais
-scripts/
+# Scripts operacionais e de agendamento locais (exceto o gerador AST dos notebooks)
+scripts/*
+!scripts/sync_notebooks_code.py
 

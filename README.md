@@ -10,6 +10,42 @@ Projeto analítico e probabilístico para modelagem de loterias brasileiras (**M
 
 
 
+## 🎆 Especial: Mega-Sena da Virada — Concurso 3100
+
+| Parâmetro Oficial | Valor |
+| :--- | :--- |
+| **Concurso Especial** | **3100 (Mega-Sena da Virada)** |
+| **Data e Horário do Sorteio** | **01/01/2027 às 11h00 (horário de Brasília)** — Espaço da Sorte (SP) |
+| **Prazo para Apostas** | **31/12/2026 até 22h00 (horário de Brasília)** |
+| **Base Histórica Utilizada** | Mega-Sena até o concurso **3099** · Lotofácil até **3863** · Quina até **7195** |
+
+### Principais Jogos Gerados para o Concurso 3100 (Base até 3099)
+
+| Estratégia / Modelo | Dezenas | Soma | Pares |
+| :--- | :--- | :---: | :---: |
+| **Decisão Ótima de Bayes (Consenso Multi-modelo)** | `[05, 10, 27, 30, 43, 53]` | 168 | 2 |
+| **Método 39 — Causal Propensão (Nobre-Stephens)** | `[10, 30, 33, 36, 37, 44]` | 190 | 4 |
+| **Método 38 — Super-Comitê de Elite (M=100)** | `[05, 10, 32, 34, 49, 53]` | 183 | 3 |
+| **Método 37 — Comitê de Gianella (M=100)** | `[06, 10, 17, 37, 38, 43]` | 151 | 3 |
+| **Método 36 — Comitê Profundo Multi-Família (M=100)** | `[10, 14, 17, 27, 30, 43]` | 141 | 3 |
+| **Método 35 — Meta-Comitê Pré-Treinado (M=100)** | `[10, 14, 17, 27, 30, 43]` | 141 | 3 |
+| **Método 34 — Dual Logit Gradient Boosting** | `[10, 11, 27, 38, 46, 56]` | 188 | 4 |
+| **Método 33 — Bagged Logit Gradient Boosting** | `[10, 27, 37, 38, 46, 53]` | 211 | 3 |
+| **Método 4 — Geometria do Acaso (Gianella)** | `[05, 10, 33, 37, 43, 53]` | 181 | 1 |
+| **Método 3 — Bayesiano Conjugado Global** | `[05, 10, 27, 33, 37, 53]` | 165 | 1 |
+| **Método 2 — Machine Learning Multi-label** | `[10, 11, 12, 16, 25, 43]` | 117 | 3 |
+| **Método 1 — Estatístico Balanceado** | `[05, 06, 10, 15, 27, 56]` | 119 | 3 |
+
+> Validação estrutural do **Método 39 (Nobre-Stephens)**: Soma = `190` (faixa central TCL `(128.21, 237.79)`, válido = `True`) | Pares = `4` (faixa esperada `(2, 4)`, válido = `True`).
+>
+> O código-fonte completo de implementação de todos os **39 métodos** (gerado automaticamente via AST a partir de `mega_sena_models.py` e `metodo_39_nobre_stephens.py`) agora também está incluído diretamente no apêndice técnico dos 3 notebooks (`megasena.ipynb`, `lotofacil.ipynb` e `quina.ipynb`).
+
+
+
+---
+
+
+
 ## 📊 Painéis Decisórios & Avaliações Empíricas (Visualização Direta)
 
 
