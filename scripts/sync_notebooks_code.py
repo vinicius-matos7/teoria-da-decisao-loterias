@@ -609,21 +609,121 @@ def _clean_setup_imports(source: str) -> str:
     return source[: match.start()] + prefix + formatted_body + suffix + source[match.end() :]
 
 
+def _format_method_docs_markdown(raw_md: str) -> str:
+    """Formata blocos de documentação (`#### ...`, `- **Explicação:**`, `- **Origem:**`, `- **Definição:**`)
+    em cartões visuais limpos para renderização no GitHub (tabela compacta + bloco MathJax seguro).
+    """
+    blocks = re.split(r"\n(?=\s*####\s+)", raw_md.strip())
+    rendered: List[str] = []
+
+    for block in blocks:
+        lines = block.strip().splitlines()
+        if not lines or not lines[0].startswith("#### "):
+            rendered.append(block.strip())
+            continue
+
+        heading = lines[0].strip()
+        explicacao = ""
+        origem = ""
+        definicao_lines: List[str] = []
+        current_field: Optional[str] = None
+
+        for line in lines[1:]:
+            if line.startswith("- **Explicação:**"):
+                explicacao = line.split("- **Explicação:**", 1)[1].strip()
+                current_field = "explicacao"
+            elif line.startswith("- **Origem:**"):
+                origem = line.split("- **Origem:**", 1)[1].strip()
+                current_field = "origem"
+            elif line.startswith("- **Definição:**"):
+                definicao_lines.append(line.split("- **Definição:**", 1)[1].strip())
+                current_field = "definicao"
+            elif current_field == "definicao":
+                stripped = line.strip()
+                if stripped.startswith("$$") and stripped.endswith("$$"):
+                    definicao_lines.extend(["", stripped, ""])
+                elif stripped:
+                    definicao_lines.append(stripped)
+            elif current_field == "explicacao" and line.strip():
+                explicacao = f"{explicacao} {line.strip()}".strip()
+            elif current_field == "origem" and line.strip():
+                origem = f"{origem} {line.strip()}".strip()
+
+        # Se algum bloco não seguir o padrão esperado, preserva o original com segurança.
+        if not (explicacao or origem or definicao_lines):
+            rendered.append(block.strip())
+            continue
+
+        def _escape_pipes(text: str) -> str:
+            return text.replace("|", "\\|")
+
+        card_lines: List[str] = [heading, ""]
+        if explicacao or origem:
+            card_lines.extend([
+                "| Dimensão | Detalhamento |",
+                "| :--- | :--- |",
+            ])
+            if explicacao:
+                card_lines.append(f"| **Explicação** | {_escape_pipes(explicacao)} |")
+            if origem:
+                card_lines.append(f"| **Origem** | {_escape_pipes(origem)} |")
+            card_lines.append("")
+
+        if definicao_lines:
+            # Remove linhas em branco duplicadas mantendo blocos $$...$$ isolados para MathJax no GitHub.
+            cleaned_def: List[str] = []
+            for dline in definicao_lines:
+                if dline == "" and (not cleaned_def or cleaned_def[-1] == ""):
+                    continue
+                cleaned_def.append(dline)
+            while cleaned_def and cleaned_def[-1] == "":
+                cleaned_def.pop()
+
+            first_def = cleaned_def[0]
+            rest_def = cleaned_def[1:]
+            card_lines.append(f"**Definição:** {first_def}")
+            if rest_def:
+                if rest_def[0] != "":
+                    card_lines.append("")
+                card_lines.extend(rest_def)
+
+        rendered.append("\n".join(card_lines).strip())
+
+    return "\n\n---\n\n".join(rendered)
+
+
+def _format_symbol_preview(names: Sequence[str], max_items: int = 3) -> str:
+    shown = [f"`{n}`" for n in names[:max_items]]
+    extra = len(names) - max_items
+    if extra > 0:
+        shown.append(f"*+{extra}*")
+    return ", ".join(shown)
+
+
 def _build_appendix_cells(nb_name: str, symbols: Dict[str, str]) -> List[dict]:
     cells: List[dict] = []
 
     toc_lines = [
         "---",
         "",
-        "## Apêndice Técnico — Código-Fonte Completo de Implementação dos Métodos (1 a 39)",
+        '<a id="apendice-indice"></a>',
         "",
-        "> **Fonte única de verdade:** Esta seção é gerada e atualizada automaticamente via AST por `scripts/sync_notebooks_code.py` a partir de `mega_sena_models.py` e `metodo_39_nobre_stephens.py`. Cada seção traz a **Explicação**, a **Origem** e a **Definição** de cada método (1 a 39) imediatamente antes do código-fonte correspondente. Não edite estas células manualmente; edite o módulo Python ou o gerador e reexecute-o.",
+        "## Apêndice Técnico — Código-Fonte Completo dos Métodos (1 a 39)",
         "",
-        "### Índice das Implementações",
+        "> **Fonte única de verdade:** Esta seção é gerada e atualizada automaticamente via AST por `scripts/sync_notebooks_code.py` a partir de `mega_sena_models.py` e `metodo_39_nobre_stephens.py`. Cada seção traz a **Explicação**, a **Origem** e a **Definição** de cada método (1 a 39) imediatamente antes do código-fonte correspondente. *Não edite estas células manualmente; edite o módulo Python ou o gerador e reexecute-o.*",
+        "",
+        "### Índice Navegável das Implementações",
+        "",
+        "| # | Seção | Principais Símbolos |",
+        "| :---: | :--- | :--- |",
     ]
-    for _, title, _, _ in SECTION_SPECS:
-        toc_lines.append(f"- **{title}**")
-    toc_lines.append("- **15. Script Dedicado do Método 39 (`metodo_39_nobre_stephens.py`)**")
+    for idx, (sec_id, title, _, names) in enumerate(SECTION_SPECS):
+        anchor_id = sec_id.replace("_", "-")
+        short_title = title.split(". ", 1)[1] if ". " in title else title
+        toc_lines.append(f"| **{idx}** | [{short_title}](#{anchor_id}) | {_format_symbol_preview(names)} |")
+    toc_lines.append(
+        "| **15** | [Script Dedicado do Método 39 (`metodo_39_nobre_stephens.py`)](#sec-15-metodo39-script) | `executar_metodo_39` |"
+    )
 
     cells.append(_make_markdown_cell(nb_name, "appendix_toc", "\n".join(toc_lines)))
 
@@ -643,12 +743,21 @@ def _build_appendix_cells(nb_name: str, symbols: Dict[str, str]) -> List[dict]:
     cells.append(_make_code_cell(nb_name, "appendix_deps", deps_code))
 
     for sec_id, title, desc, names in SECTION_SPECS:
+        anchor_id = sec_id.replace("_", "-")
+        md_parts = [
+            "---",
+            "",
+            f'<a id="{anchor_id}"></a>',
+            "",
+            f"### {title}",
+            "",
+            f"> {desc}",
+        ]
         extra_doc = SECTION_METHOD_DOCS.get(sec_id, "")
         if extra_doc:
-            md = f"### {title}\n\n{desc}\n\n{extra_doc}"
-        else:
-            md = f"### {title}\n\n{desc}"
-        cells.append(_make_markdown_cell(nb_name, sec_id, md))
+            md_parts.extend(["", _format_method_docs_markdown(extra_doc)])
+        md_parts.extend(["", "<sub>[↑ Voltar ao índice do apêndice](#apendice-indice)</sub>"])
+        cells.append(_make_markdown_cell(nb_name, sec_id, "\n".join(md_parts)))
 
         header = f"# [AUTO-GERADO por scripts/sync_notebooks_code.py] Fonte: mega_sena_models.py — {title}"
         parts = [header] + [symbols[name] for name in names]
@@ -659,11 +768,18 @@ def _build_appendix_cells(nb_name: str, symbols: Dict[str, str]) -> List[dict]:
     if "executar_metodo_39" not in m39_symbols:
         raise ValueError("Função executar_metodo_39 não encontrada em metodo_39_nobre_stephens.py")
 
-    m39_md = (
-        "### 15. Script Dedicado do Método 39 (`metodo_39_nobre_stephens.py`)\n\n"
-        "Função utilitária `executar_metodo_39` extraída de `metodo_39_nobre_stephens.py` "
-        "(Stephens, Nobre, Moodie & Schmidt, 2023; Nobre, 2021)."
-    )
+    m39_md = "\n".join([
+        "---",
+        "",
+        '<a id="sec-15-metodo39-script"></a>',
+        "",
+        "### 15. Script Dedicado do Método 39 (`metodo_39_nobre_stephens.py`)",
+        "",
+        "> Função utilitária `executar_metodo_39` extraída de `metodo_39_nobre_stephens.py` "
+        "(Stephens, Nobre, Moodie & Schmidt, 2023; Nobre, 2021).",
+        "",
+        "<sub>[↑ Voltar ao índice do apêndice](#apendice-indice)</sub>",
+    ])
     cells.append(_make_markdown_cell(nb_name, "sec_15_metodo39_script", m39_md))
     m39_code = (
         "# [AUTO-GERADO por scripts/sync_notebooks_code.py] Fonte: metodo_39_nobre_stephens.py\n\n"
@@ -677,6 +793,8 @@ def _build_appendix_cells(nb_name: str, symbols: Dict[str, str]) -> List[dict]:
 def _build_virada_cells(nb_name: str) -> List[dict]:
     md = "\n".join([
         "---",
+        "",
+        '<a id="mega-virada-3100"></a>',
         "",
         "## Especial — Mega-Sena da Virada (Concurso 3100)",
         "",
