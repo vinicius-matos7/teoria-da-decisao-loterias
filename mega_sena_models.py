@@ -9272,7 +9272,7 @@ class LotteryTicketHypothesisModel:
     Método 43: Hipótese do Bilhete de Loteria (Lottery Ticket Hypothesis —
     Iterative Magnitude Pruning com Weight Rewinding).
 
-    Referência: Frankle & Carlin (2019), "The Lottery Ticket Hypothesis: Finding
+    Referência: Frankle & Carbin (2019), "The Lottery Ticket Hypothesis: Finding
     Sparse, Trainable Neural Networks", ICLR 2019.
 
     Nota conceitual: "bilhete de loteria" é uma metáfora da literatura de poda
@@ -9304,6 +9304,12 @@ class LotteryTicketHypothesisModel:
             raise ValueError(f"prune_rate deve estar em (0, 1). Recebido: {prune_rate}")
         if not (0.05 <= val_ratio < 0.5):
             raise ValueError(f"val_ratio deve estar em [0.05, 0.5). Recebido: {val_ratio}")
+        if learning_rate <= 0.0:
+            raise ValueError(f"learning_rate deve ser > 0. Recebido: {learning_rate}")
+        if weight_decay < 0.0:
+            raise ValueError(f"weight_decay deve ser >= 0. Recebido: {weight_decay}")
+        if max_train_draws < 1:
+            raise ValueError(f"max_train_draws deve ser >= 1. Recebido: {max_train_draws}")
 
         self.hidden_size = int(hidden_size)
         self.n_epochs = int(n_epochs)
@@ -13063,7 +13069,7 @@ def run_all_lottery_methods(filepath: str,
     )
     pred_gianella_hetero_ens = m_gianella_hetero_ens.predict_top_k(k)
 
-    # 43. Método 43: Lottery Ticket Hypothesis (IMP + Weight Rewinding — Frankle & Carlin, 2019)
+    # 43. Método 43: Lottery Ticket Hypothesis (IMP + Weight Rewinding — Frankle & Carbin, 2019)
     m_lottery_ticket = LotteryTicketHypothesisModel(random_state=42)
     m_lottery_ticket.fit(binary_matrix, cfg=cfg)
     pred_lottery_ticket = m_lottery_ticket.predict_top_k(k)

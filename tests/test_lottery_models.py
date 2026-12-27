@@ -2721,6 +2721,14 @@ class TestLotteryTicketHypothesisModel:
             LotteryTicketHypothesisModel(prune_rate=1.0)
         with pytest.raises(ValueError):
             LotteryTicketHypothesisModel(val_ratio=0.6)
+        with pytest.raises(ValueError):
+            LotteryTicketHypothesisModel(learning_rate=0.0)
+        with pytest.raises(ValueError):
+            LotteryTicketHypothesisModel(learning_rate=-0.01)
+        with pytest.raises(ValueError):
+            LotteryTicketHypothesisModel(weight_decay=-1.0)
+        with pytest.raises(ValueError):
+            LotteryTicketHypothesisModel(max_train_draws=0)
 
     @pytest.mark.parametrize("n_dezenas,k", [(60, 6), (25, 15), (80, 5)])
     def test_lottery_agnostic_shape_range_uniqueness_and_determinism(self, n_dezenas, k):
