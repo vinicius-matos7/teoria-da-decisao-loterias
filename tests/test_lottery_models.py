@@ -2248,7 +2248,12 @@ class TestModelsExecution:
         assert len(set(p1)) == 6
         assert p1 == sorted(p1)
         assert all(1 <= d <= 60 for d in p1)
-        assert len(m1.specialist_names_) >= 5
+        expected_specialists = {
+            'bayes_global', 'bayes_adaptive', 'ml_logreg', 'freq_balanced', 'freq_momentum',
+            'bagging', 'pasting', 'adaboost', 'gradboost', 'logit_gb', 'stacking', 'causal_m39',
+        }
+        assert len(m1.specialist_names_) == 12
+        assert set(m1.specialist_names_) == expected_specialists
         assert set(m1.specialist_tickets_.keys()) == set(m1.specialist_names_)
         assert len(m1.get_scores_df()) == 60
         assert 'passes_tcl_sum' in m1.top_ticket_metrics_
@@ -2521,7 +2526,7 @@ class TestRunAllLotteryMethods:
 
                          'm_batch_gd', 'm_minibatch_gd', 'm_stoch_gd', 'm_bagged_logit_gb', 'm_dual_logit_gb',
 
-                         'm_meta_committee_100', 'm_deep_committee_100', 'm_gianella_committee_100', 'm_elite_committee_100', 'm_causal_propensity',
+                         'm_meta_committee_100', 'm_deep_committee_100', 'm_gianella_committee_100', 'm_elite_committee_100', 'm_causal_propensity', 'm_gianella_geom_ens', 'm_gianella_bayes_global_ens', 'm_gianella_hetero_ens',
 
                          'predictions', 'predictions_ensemble', 'comparison_df']
 
@@ -2540,6 +2545,7 @@ class TestRunAllLotteryMethods:
         assert len(results['comparison_df']) == 7
 
         assert len(results['predictions_ensemble']) == 23
+        assert len(results['m_gianella_hetero_ens'].specialist_names_) == 12
 
         
 
@@ -2614,6 +2620,7 @@ class TestRunAllLotteryMethods:
         assert len(results['predictions_hybrid']) == 15
 
         assert len(results['predictions_ensemble']) == 23
+        assert len(results['m_gianella_hetero_ens'].specialist_names_) == 12
 
 
 

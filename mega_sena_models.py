@@ -8948,7 +8948,9 @@ class LotteryGianellaHeterogeneousEnsembleModel:
         return (sum_low, sum_high), (even_low, even_high)
 
     @staticmethod
-    def _extract_model_score_vector(model_obj: Any, n_dezenas: int) -> Optional[np.ndarray]:
+    def _extract_model_score_vector(model_obj: Any,
+                                    n_dezenas: int,
+                                    preferred_col: Optional[str] = None) -> Optional[np.ndarray]:
         """Extrai um vetor alinhado (dezena 1..N) de escores finitos de um modelo ajustado."""
         if model_obj is None:
             return None
@@ -8959,29 +8961,52 @@ class LotteryGianellaHeterogeneousEnsembleModel:
                     df_s = df_s.sort_values('dezena')
                     num_cols = [
                         c for c in df_s.columns
-                        if c not in ('dezena', 'cor_gianella', 'votos_bootstrap', 'votos_comite', 'rank')
+                        if c not in ('dezena', 'cor_gianella', 'votos_bootstrap', 'votos_comite', 'votos_hard', 'rank')
                         and pd.api.types.is_numeric_dtype(df_s[c])
                     ]
                     if num_cols:
-                        # Preferir última coluna de escore composto / agregado
                         pref_order = [
                             'escore_causal_propensao',
+                            'escore_bagging',
+                            'escore_pasting',
+                            'escore_adaboost',
+                            'escore_gradboost',
+                            'escore_logit_gradboost',
+                            'escore_stacking',
                             'probabilidade_posterior',
                             'esperanca_posteriori',
                             'escore_combinado',
+                            'escore_composto',
                             'prob_calibrada',
+                            'probabilidade_calibrada_sorteio',
                             'score',
                             'escore_final',
                             'escore_hibrido',
                         ]
-                        col = next((p for p in pref_order if p in num_cols), num_cols[-1])
+                        if preferred_col is not None and preferred_col in num_cols:
+                            col = preferred_col
+                        else:
+                            col = next((p for p in pref_order if p in num_cols), num_cols[0])
                         vec = df_s[col].to_numpy(dtype=float)
+                        if len(vec) == n_dezenas and np.all(np.isfinite(vec)):
+                            return _min_max_scale(vec)
+            if hasattr(model_obj, 'get_probabilities_df'):
+                df_pr = model_obj.get_probabilities_df().sort_values('dezena')
+                for col in ('probabilidade_calibrada_sorteio', 'probabilidade_bruta'):
+                    if col in df_pr.columns:
+                        vec = df_pr[col].to_numpy(dtype=float)
                         if len(vec) == n_dezenas and np.all(np.isfinite(vec)):
                             return _min_max_scale(vec)
             if hasattr(model_obj, 'get_posterior_df'):
                 df_p = model_obj.get_posterior_df().sort_values('dezena')
                 if 'esperanca_posteriori' in df_p.columns:
                     vec = df_p['esperanca_posteriori'].to_numpy(dtype=float)
+                    if len(vec) == n_dezenas and np.all(np.isfinite(vec)):
+                        return _min_max_scale(vec)
+            if hasattr(model_obj, 'scores_df_') and model_obj.scores_df_ is not None:
+                df_s = model_obj.scores_df_.sort_values('dezena')
+                if preferred_col is not None and preferred_col in df_s.columns:
+                    vec = df_s[preferred_col].to_numpy(dtype=float)
                     if len(vec) == n_dezenas and np.all(np.isfinite(vec)):
                         return _min_max_scale(vec)
             if hasattr(model_obj, 'scores_') and model_obj.scores_ is not None:
@@ -9074,11 +9099,11 @@ class LotteryGianellaHeterogeneousEnsembleModel:
 
         # Famílias base (M1, M2, M3)
         for key, fn_name in [
-            ('bayes_global', 'bayes_global'),
-            ('bayes_adaptive', 'bayes_adaptive'),
-            ('ml_logreg', 'logistic_regression'),
-            ('freq_balanced', 'balanced'),
-            ('freq_momentum', 'momentum'),
+            ('bayes_global', 'm3_global'),
+            ('bayes_adaptive', 'm3_adaptive'),
+            ('ml_logreg', 'm2_logistic'),
+            ('freq_balanced', 'm1_balanced'),
+            ('freq_momentum', 'm1_momentum'),
         ]:
             vec = None
             if key == 'bayes_global' and 'm3_static' in base_signals:
@@ -9087,9 +9112,13 @@ class LotteryGianellaHeterogeneousEnsembleModel:
                 vec = self._extract_model_score_vector(base_signals['m3_dyn'], n_dezenas)
             elif key == 'ml_logreg' and 'm2' in base_signals:
                 vec = self._extract_model_score_vector(base_signals['m2'], n_dezenas)
+            elif key == 'freq_balanced' and 'm1' in base_signals:
+                vec = self._extract_model_score_vector(base_signals['m1'], n_dezenas, preferred_col='escore_composto')
+            elif key == 'freq_momentum' and 'm1' in base_signals:
+                vec = self._extract_model_score_vector(base_signals['m1'], n_dezenas, preferred_col='freq_ponderada')
             if vec is None:
                 try:
-                    raw = _extract_base_model_scores(fn_name, binary_matrix, cfg_eff, random_state=self.random_state)
+                    raw = _extract_base_model_scores(fn_name, binary_matrix, cfg_eff, seed=self.random_state)
                     if raw is not None and len(raw) == n_dezenas and np.all(np.isfinite(raw)):
                         vec = _min_max_scale(np.asarray(raw, dtype=float))
                 except Exception:
@@ -9112,7 +9141,7 @@ class LotteryGianellaHeterogeneousEnsembleModel:
             if obj is None and key in base_signals:
                 obj = base_signals[key]
             vec = self._extract_model_score_vector(obj, n_dezenas)
-            if vec is None and not trained_ensembles:
+            if vec is None:
                 try:
                     vec = self._extract_model_score_vector(factory(), n_dezenas)
                 except Exception:
@@ -12568,6 +12597,7 @@ def run_all_lottery_methods(filepath: str,
 
     # 42. Método 42: Ensemble Heterogêneo de Gianella (Gianella o Método_i para 12 famílias)
     base_signals_m42 = {
+        'm1': m1,
         'm2': m2,
         'm3_static': m3_static,
         'm3_dyn': m3_dyn,
