@@ -93,6 +93,8 @@ from mega_sena_models import (
     LotteryGianellaBayesEnsembleModel,
     LotteryGianellaHeterogeneousEnsembleModel,
     LotteryGianellaHeteroEnsembleModel,
+    LotteryTicketHypothesisModel,
+    LotteryTicketIMPModel,
 
     predict_bagged_logit_gb_ensemble,
 
@@ -107,6 +109,7 @@ from mega_sena_models import (
     predict_gianella_geometry_ensemble,
     predict_gianella_bayes_global_ensemble,
     predict_gianella_heterogeneous_ensemble,
+    predict_lottery_ticket_hypothesis,
 
     compare_committee_sizes,
 
@@ -2526,7 +2529,7 @@ class TestRunAllLotteryMethods:
 
                          'm_batch_gd', 'm_minibatch_gd', 'm_stoch_gd', 'm_bagged_logit_gb', 'm_dual_logit_gb',
 
-                         'm_meta_committee_100', 'm_deep_committee_100', 'm_gianella_committee_100', 'm_elite_committee_100', 'm_causal_propensity', 'm_gianella_geom_ens', 'm_gianella_bayes_global_ens', 'm_gianella_hetero_ens',
+                         'm_meta_committee_100', 'm_deep_committee_100', 'm_gianella_committee_100', 'm_elite_committee_100', 'm_causal_propensity', 'm_gianella_geom_ens', 'm_gianella_bayes_global_ens', 'm_gianella_hetero_ens', 'm_lottery_ticket',
 
                          'predictions', 'predictions_ensemble', 'comparison_df']
 
@@ -2544,8 +2547,9 @@ class TestRunAllLotteryMethods:
 
         assert len(results['comparison_df']) == 7
 
-        assert len(results['predictions_ensemble']) == 23
+        assert len(results['predictions_ensemble']) == 24
         assert len(results['m_gianella_hetero_ens'].specialist_names_) == 12
+        assert results['m_lottery_ticket'].sparsity_ > 0.0
 
         
 
@@ -2601,7 +2605,7 @@ class TestRunAllLotteryMethods:
 
                          'm_batch_gd', 'm_minibatch_gd', 'm_stoch_gd', 'm_bagged_logit_gb', 'm_dual_logit_gb',
 
-                         'm_meta_committee_100', 'm_deep_committee_100', 'm_gianella_committee_100', 'm_elite_committee_100', 'm_causal_propensity', 'm_gianella_geom_ens', 'm_gianella_bayes_global_ens', 'm_gianella_hetero_ens',
+                         'm_meta_committee_100', 'm_deep_committee_100', 'm_gianella_committee_100', 'm_elite_committee_100', 'm_causal_propensity', 'm_gianella_geom_ens', 'm_gianella_bayes_global_ens', 'm_gianella_hetero_ens', 'm_lottery_ticket',
 
                          'pred_consenso', 'consensus_scores', 'predictions', 'predictions_hybrid',
 
@@ -2613,14 +2617,15 @@ class TestRunAllLotteryMethods:
 
 
 
-        assert len(results['predictions']) == 46
+        assert len(results['predictions']) == 47
 
-        assert len(results['comparison_df']) == 46
+        assert len(results['comparison_df']) == 47
 
         assert len(results['predictions_hybrid']) == 15
 
-        assert len(results['predictions_ensemble']) == 23
+        assert len(results['predictions_ensemble']) == 24
         assert len(results['m_gianella_hetero_ens'].specialist_names_) == 12
+        assert results['m_lottery_ticket'].sparsity_ > 0.0
 
 
 
@@ -2683,4 +2688,135 @@ class TestGeneratedGraphics:
             assert os.path.exists(f), f"Arquivo ausente: {f}"
 
             assert os.path.getsize(f) > 50000, f"Arquivo corrompido ou vazio: {f}"
+
+
+class TestLotteryTicketHypothesisModel:
+    """Testes unitários do Método 43 — Lottery Ticket Hypothesis (IMP + Weight Rewinding)."""
+
+    @staticmethod
+    def _make_synthetic(n_draws: int, n_dezenas: int, k: int, seed: int = 123) -> np.ndarray:
+        rng = np.random.default_rng(seed)
+        mat = np.zeros((n_draws, n_dezenas), dtype=int)
+        for t in range(n_draws):
+            chosen = rng.choice(n_dezenas, size=k, replace=False)
+            mat[t, chosen] = 1
+        return mat
+
+    def test_alias_and_unfitted_errors(self):
+        assert LotteryTicketIMPModel is LotteryTicketHypothesisModel
+        m = LotteryTicketHypothesisModel()
+        with pytest.raises(RuntimeError):
+            m.predict_top_k(6)
+        with pytest.raises(RuntimeError):
+            m.get_scores_df()
+
+    def test_invalid_hyperparameters(self):
+        with pytest.raises(ValueError):
+            LotteryTicketHypothesisModel(hidden_size=0)
+        with pytest.raises(ValueError):
+            LotteryTicketHypothesisModel(n_epochs=0)
+        with pytest.raises(ValueError):
+            LotteryTicketHypothesisModel(n_prune_rounds=0)
+        with pytest.raises(ValueError):
+            LotteryTicketHypothesisModel(prune_rate=1.0)
+        with pytest.raises(ValueError):
+            LotteryTicketHypothesisModel(val_ratio=0.6)
+
+    @pytest.mark.parametrize("n_dezenas,k", [(60, 6), (25, 15), (80, 5)])
+    def test_lottery_agnostic_shape_range_uniqueness_and_determinism(self, n_dezenas, k):
+        mat = self._make_synthetic(120, n_dezenas, k, seed=7)
+        cfg = {'n_dezenas': n_dezenas, 'k': k}
+        m1 = LotteryTicketHypothesisModel(
+            hidden_size=16, n_epochs=6, n_prune_rounds=4, prune_rate=0.25, random_state=42
+        ).fit(mat, cfg=cfg)
+        m2 = LotteryTicketHypothesisModel(
+            hidden_size=16, n_epochs=6, n_prune_rounds=4, prune_rate=0.25, random_state=42
+        ).fit(mat, cfg=cfg)
+
+        p1 = m1.predict_top_k(k)
+        p2 = m2.predict_top_k(k)
+        assert p1 == p2
+        assert p1 == sorted(p1)
+        assert len(p1) == k
+        assert len(set(p1)) == k
+        assert all(1 <= d <= n_dezenas for d in p1)
+        assert m1.probabilities_.shape == (n_dezenas,)
+        assert np.all(np.isfinite(m1.probabilities_))
+        assert np.all((m1.probabilities_ > 0.0) & (m1.probabilities_ < 1.0))
+
+        # Metadados obrigatórios
+        assert 0.0 < m1.sparsity_ < 1.0
+        assert 1 <= m1.winning_round_ <= m1.n_prune_rounds
+        assert np.isfinite(m1.dense_val_loss_)
+        assert np.isfinite(m1.ticket_val_loss_)
+        assert len(m1.round_history_) == m1.n_prune_rounds + 1
+        assert m1.round_history_[0]['sparsity'] == 0.0
+        assert m1.round_history_[-1]['sparsity'] > m1.round_history_[0]['sparsity']
+
+    def test_default_sparsity_and_weight_rewinding(self):
+        mat = self._make_synthetic(160, 60, 6, seed=99)
+        cfg = {'n_dezenas': 60, 'k': 6}
+        m = LotteryTicketHypothesisModel(random_state=42).fit(mat, cfg=cfg)
+
+        # Com prune_rate=0.25 e n_prune_rounds=6 -> ~82.2% esparsidade final
+        assert 0.75 <= m.final_sparsity_ <= 0.86
+        assert m.sparsity_ > 0.0
+        assert m.n_params_remaining_ < m.n_params_total_
+
+        # Pesos podados permanecem estritamente zero
+        M1, M2 = m.masks_
+        W1, b1, W2, b2 = m.weights_
+        assert np.all(W1[M1 == 0.0] == 0.0)
+        assert np.all(W2[M2 == 0.0] == 0.0)
+
+        # Verifica explicitamente que Weight Rewinding reinicia a partir de W_0 * M (e não de pesos já treinados)
+        W1_0, b1_0, W2_0, b2_0 = m.init_weights_
+        n_draws, n_dezenas = mat.shape
+        X_hist, _ = m._build_features(mat)
+        X_use = X_hist[1:]
+        Y_use = mat[1:]
+        split = int(round(len(X_use) * (1.0 - m.val_ratio)))
+        X_tr_raw, Y_tr = X_use[:split], Y_use[:split]
+        X_va_raw, Y_va = X_use[split:], Y_use[split:]
+        mu = np.mean(X_tr_raw, axis=0, keepdims=True)
+        sd = np.where(np.std(X_tr_raw, axis=0, keepdims=True) < 1e-8, 1.0, np.std(X_tr_raw, axis=0, keepdims=True))
+        X_tr = (X_tr_raw - mu) / sd
+        X_va = (X_va_raw - mu) / sd
+
+        rewound_W1 = W1_0 * M1
+        rewound_W2 = W2_0 * M2
+        assert np.all(rewound_W1[M1 == 0.0] == 0.0)
+        assert np.all(rewound_W2[M2 == 0.0] == 0.0)
+        assert np.allclose(rewound_W1[M1 == 1.0], W1_0[M1 == 1.0])
+        assert np.allclose(rewound_W2[M2 == 1.0], W2_0[M2 == 1.0])
+
+        # Re-treinar a partir de W_0 * M reproduz exatamente os pesos da rodada vencedora
+        if m.winning_round_ >= 1:
+            rW1, rb1, rW2, rb2, rloss, _ = m._train_masked_mlp(
+                X_tr, Y_tr, X_va, Y_va, W1_0, b1_0, W2_0, b2_0, M1, M2
+            )
+            assert np.allclose(rW1, W1)
+            assert np.allclose(rW2, W2)
+            assert np.isclose(rloss, m.ticket_val_loss_)
+
+    def test_wrapper_and_edge_cases(self):
+        mat = self._make_synthetic(80, 25, 15, seed=5)
+        cfg = {'n_dezenas': 25, 'k': 15}
+        pred = predict_lottery_ticket_hypothesis(
+            mat, cfg, k=15, hidden_size=12, n_epochs=4, n_prune_rounds=3, random_state=42
+        )
+        assert len(pred) == 15
+        assert len(set(pred)) == 15
+        assert all(1 <= d <= 25 for d in pred)
+
+        # Histórico curto (T=1, T=5) e matriz nula
+        cfg_ms = {'n_dezenas': 60, 'k': 6}
+        assert len(LotteryTicketHypothesisModel().fit(np.zeros((1, 60), dtype=int), cfg=cfg_ms).predict_top_k(6)) == 6
+        assert len(LotteryTicketHypothesisModel().fit(np.zeros((5, 60), dtype=int), cfg=cfg_ms).predict_top_k(6)) == 6
+        m_zero = LotteryTicketHypothesisModel(hidden_size=12, n_epochs=4, n_prune_rounds=3).fit(
+            np.zeros((40, 60), dtype=int), cfg=cfg_ms
+        )
+        assert len(m_zero.predict_top_k(6)) == 6
+        assert m_zero.predict_top_k(0) == []
+        assert np.all(np.isfinite(m_zero.probabilities_))
 

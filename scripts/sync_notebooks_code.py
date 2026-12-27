@@ -45,10 +45,11 @@ REQUIRED_IMPORTS = [
     "LotteryGianellaGeometryEnsembleModel",
     "LotteryGianellaBayesGlobalEnsembleModel",
     "LotteryGianellaHeterogeneousEnsembleModel",
+    "LotteryTicketHypothesisModel",
 ]
 
 STALE_CONSENSUS_COMMENT = "# Apuração de Consenso entre os 7 Modelos"
-UPDATED_CONSENSUS_COMMENT = "# Apuração de Consenso entre os 42 Métodos (46 entradas em predictions)"
+UPDATED_CONSENSUS_COMMENT = "# Apuração de Consenso entre os 43 Métodos (47 entradas em predictions)"
 
 GENERATED_META_KEY = "sync_notebooks_code"
 VIRADA_META_KEY = "mega_virada_3100"
@@ -254,9 +255,19 @@ SECTION_SPECS: List[Tuple[str, str, str, List[str]]] = [
         ],
     ),
     (
+        "sec_14b_m43_lth",
+        "15. Método 43 — Lottery Ticket Hypothesis (IMP + Weight Rewinding)",
+        "Implementação de `LotteryTicketHypothesisModel`, alias `LotteryTicketIMPModel` e wrapper `predict_lottery_ticket_hypothesis`.",
+        [
+            "LotteryTicketHypothesisModel",
+            "LotteryTicketIMPModel",
+            "predict_lottery_ticket_hypothesis",
+        ],
+    ),
+    (
         "sec_15_orchestrator",
-        "15. Orquestrador Consolidado (`run_all_methods` & `run_all_lottery_methods`)",
-        "Execução integrada dos 42 métodos numerados (46 entradas em `predictions`), consenso bayesiano e tabela comparativa.",
+        "16. Orquestrador Consolidado (`run_all_methods` & `run_all_lottery_methods`)",
+        "Execução integrada dos 43 métodos numerados (47 entradas em `predictions`), consenso bayesiano e tabela comparativa.",
         [
             "run_all_methods",
             "run_all_lottery_methods",
@@ -520,9 +531,17 @@ SECTION_METHOD_DOCS: Dict[str, str] = {
         "  $$S_{\\text{M42}}(j) = 0.40\\,\\bar{s}_{\\text{soft}}(j) + 0.40\\,\\bar{v}_{\\text{hard}}(j) + 0.20\\,\\bar{b}_{\\text{Borda}}(j)$$",
         "  seguida de verificação e ajuste intra-cor para satisfazer a faixa central da Soma (TCL) e o equilíbrio Par/Ímpar.",
     ]),
+    "sec_14b_m43_lth": "\n".join([
+        "#### Método 43 — Lottery Ticket Hypothesis (IMP + Weight Rewinding)",
+        "- **Explicação:** Treina uma rede neural **MLP multi-label** em NumPy (camada oculta ReLU, saída sigmoide, perda BCE com Adam e decaimento $L_2$) sobre *features* tabulares estritamente causais (*Zero Lookahead Bias*: atrasos normalizados, frequências móveis, lags binários e paridade do sorteio anterior) e aplica **Iterative Magnitude Pruning (IMP) com Weight Rewinding** para isolar uma sub-rede esparsa (“bilhete vencedor”). **Aviso conceitual:** a expressão *“bilhete de loteria”* é apenas uma metáfora da literatura de poda de redes neurais — não implica previsão mágica de sorteios estocásticos independentes.",
+        "- **Origem:** Jonathan Frankle & Michael Carbin (2019), *\"The Lottery Ticket Hypothesis: Finding Sparse, Trainable Neural Networks\"*, ICLR 2019 (*arXiv:1803.03635*); implementado em `LotteryTicketHypothesisModel`.",
+        "- **Definição:** Salva a inicialização aleatória $W_0$ e inicia com máscara binária $M^{(0)} = \\mathbf{1}$. Em cada rodada $r = 1, \\dots, R$, treina a rede mascarada $W \\odot M^{(r-1)}$ por $E$ épocas minimizando a entropia cruzada binária (BCE), poda globalmente a fração $p$ dos menores pesos ativos por magnitude $|W|$ atualizando $M^{(r)}$, e **rebobina** os pesos sobreviventes para a inicialização original:",
+        "  $$W^{(r)}_{\\text{init}} = W_0 \\odot M^{(r)}, \\qquad s_r = 1 - \\frac{\\|M^{(r)}\\|_0}{\\text{total}(W)}$$",
+        "  O bilhete vencedor corresponde à rodada esparsa ($r \\ge 1$) de menor *log-loss* de validação cronológica, comparada diretamente à rede densa ($r = 0$) via `dense_val_loss_`, `ticket_val_loss_`, `sparsity_` e `winning_round_`.",
+    ]),
     "sec_15_orchestrator": "\n".join([
         "#### Orquestrador Consolidado & Consenso Final",
-        "- **Explicação:** Executa em sequência todos os **42 métodos numerados** (46 entradas em `predictions`, incluindo as 3 sub-estratégias do Método 1, as 2 variantes do Método 3 e a entrada de consenso `Decisao Otima de Bayes (Consenso)`), gera a tabela comparativa `comparison_df` e devolve todos os objetos ajustados para visualização e auditoria.",
+        "- **Explicação:** Executa em sequência todos os **43 métodos numerados** (47 entradas em `predictions`, incluindo as 3 sub-estratégias do Método 1, as 2 variantes do Método 3 e a entrada de consenso `Decisao Otima de Bayes (Consenso)`), gera a tabela comparativa `comparison_df` e devolve todos os objetos ajustados para visualização e auditoria.",
         "- **Origem:** Infraestrutura de orquestração do repositório (`run_all_methods` e `run_all_lottery_methods` em `mega_sena_models.py`).",
         "- **Definição:** Centraliza `include_hybrids=True` e `include_ensembles=True`, garantindo mesma base `binary_matrix` e configuração `cfg` para comparação justa entre métodos base, híbridos, ensembles e consenso bayesiano.",
     ]),
@@ -759,9 +778,9 @@ def _build_appendix_cells(nb_name: str, symbols: Dict[str, str]) -> List[dict]:
         "",
         '<a id="apendice-indice"></a>',
         "",
-        "## Apêndice Técnico — Código-Fonte Completo dos Métodos (1 a 42)",
+        "## Apêndice Técnico — Código-Fonte Completo dos Métodos (1 a 43)",
         "",
-        "> **Fonte única de verdade:** Esta seção é gerada e atualizada automaticamente via AST por `scripts/sync_notebooks_code.py` a partir de `mega_sena_models.py` e `metodo_39_nobre_stephens.py`. Cada seção traz a **Explicação**, a **Origem** e a **Definição** de cada método (1 a 42) imediatamente antes do código-fonte correspondente. *Não edite estas células manualmente; edite o módulo Python ou o gerador e reexecute-o.*",
+        "> **Fonte única de verdade:** Esta seção é gerada e atualizada automaticamente via AST por `scripts/sync_notebooks_code.py` a partir de `mega_sena_models.py` e `metodo_39_nobre_stephens.py`. Cada seção traz a **Explicação**, a **Origem** e a **Definição** de cada método (1 a 43) imediatamente antes do código-fonte correspondente. *Não edite estas células manualmente; edite o módulo Python ou o gerador e reexecute-o.*",
         "",
         "### Índice Navegável das Implementações",
         "",
@@ -870,6 +889,7 @@ def _build_virada_cells(nb_name: str) -> List[dict]:
         "",
         "virada_destaques = [",
         "    ('Decisão Ótima de Bayes (Consenso Multi-modelo)', bet_consenso),",
+        "    ('Método 43 — Lottery Ticket Hypothesis (IMP)', results['predictions'].get('Metodo 43 (Lottery Ticket Hypothesis - IMP)', [])),",
         "    ('Método 42 — Ensemble Heterogêneo de Gianella', results['predictions'].get('Metodo 42 (Ensemble Heterogeneo de Gianella)', [])),",
         "    ('Método 41 — Ensemble Gianella + Bayes Global', results['predictions'].get('Metodo 41 (Ensemble Gianella + Bayes Global)', [])),",
         "    ('Método 40 — Ensemble Gianella (Geometria Acaso)', results['predictions'].get('Metodo 40 (Ensemble Gianella - Geometria do Acaso)', [])),",
@@ -905,6 +925,16 @@ def _build_virada_cells(nb_name: str) -> List[dict]:
         "    print(",
         "        f\"Método 39 TCL -> Soma={m39_info.get('sum')} (faixa {m39_info.get('sum_bounds')}, válido={m39_info.get('passes_tcl_sum')}) | \"",
         "        f\"Pares={m39_info.get('evens')} (faixa {m39_info.get('even_bounds')}, válido={m39_info.get('passes_parity')})\"",
+        "    )",
+        "",
+        "# Métricas de poda e comparação densa vs esparsa do Método 43 (quando disponível)",
+        "m43_obj = results.get('m_lottery_ticket')",
+        "if m43_obj is not None and getattr(m43_obj, 'sparsity_', None) is not None:",
+        "    print(",
+        "        f\"Método 43 LTH -> Rodada vencedora={m43_obj.winning_round_}/{m43_obj.n_prune_rounds} | \"",
+        "        f\"Esparsidade={m43_obj.sparsity_ * 100:.2f}% (final={m43_obj.final_sparsity_ * 100:.2f}%) | \"",
+        "        f\"Val BCE densa={m43_obj.dense_val_loss_:.5f} vs ticket={m43_obj.ticket_val_loss_:.5f} \"",
+        "        f\"(ticket<=densa={m43_obj.ticket_beats_dense_})\"",
         "    )",
     ])
 

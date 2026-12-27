@@ -8,7 +8,7 @@ Modelagem probabilística e auditoria empírica para **Mega-Sena**, **Lotofácil
 
 <p>
   <a href="mega_sena_models.py"><img alt="Python 3.10+" src="https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white" /></a>
-  <a href="#catalogo"><img alt="42 Métodos Analíticos" src="https://img.shields.io/badge/M%C3%A9todos%20Anal%C3%ADticos-42%20(46%20entradas)-0A7E8C" /></a>
+  <a href="#catalogo"><img alt="43 Métodos Analíticos" src="https://img.shields.io/badge/M%C3%A9todos%20Anal%C3%ADticos-43%20(47%20entradas)-0A7E8C" /></a>
   <a href="notebooks/megasena.ipynb"><img alt="Mega-Sena 3099" src="https://img.shields.io/badge/Mega--Sena-Concurso%203099-1D4ED8" /></a>
   <a href="notebooks/lotofacil.ipynb"><img alt="Lotofácil 3863" src="https://img.shields.io/badge/Lotof%C3%A1cil-Concurso%203863-15803D" /></a>
   <a href="notebooks/quina.ipynb"><img alt="Quina 7195" src="https://img.shields.io/badge/Quina-Concurso%207195-7E22CE" /></a>
@@ -36,7 +36,7 @@ Modelagem probabilística e auditoria empírica para **Mega-Sena**, **Lotofácil
 | [Painéis Decisórios & Avaliações](#paineis) | Visualização direta de dashboards, ranking hipergeométrico e mapas de acertos |
 | [Histórico Consolidado](#historico) | Planilhas auditáveis (`xlsx`/`csv`) e comparativo de premiações |
 | [Metodologia & Teoria da Decisão](#metodologia) | Formulação de Wald (1950), *Bayesian Model Averaging* e fundamentação teórica |
-| [Catálogo dos 42 Métodos](#catalogo) | Tabela completa (Métodos 1–42), famílias híbridas, ensembles e comparativo `M=50` vs `M=100` |
+| [Catálogo dos 43 Métodos](#catalogo) | Tabela completa (Métodos 1–43), famílias híbridas, ensembles e comparativo `M=50` vs `M=100` |
 | [Estrutura do Repositório](#estrutura) | Organização de dados, gráficos, notebooks, scripts e testes |
 | [Execução Local & Testes](#execucao) | Como abrir notebooks, sincronizar código via AST e rodar `pytest` |
 | [Referências Bibliográficas](#referencias) | Literatura base em Inferência Bayesiana, ML, Combinatória e Causalidade |
@@ -58,7 +58,8 @@ Modelagem probabilística e auditoria empírica para **Mega-Sena**, **Lotofácil
 
 | Estratégia / Modelo | Dezenas | Soma | Pares |
 | :--- | :---: | :---: | :---: |
-| **Decisão Ótima de Bayes (Consenso Multi-modelo)** | `10 · 27 · 30 · 37 · 43 · 53` | 200 | 2 |
+| **Decisão Ótima de Bayes (Consenso Multi-modelo)** | `05 · 10 · 27 · 30 · 37 · 43` | 152 | 2 |
+| **Método 43 — Lottery Ticket Hypothesis (IMP)** | `05 · 21 · 31 · 38 · 39 · 60` | 194 | 2 |
 | **Método 42 — Ensemble Heterogêneo de Gianella** | `06 · 10 · 27 · 37 · 38 · 43` | 161 | 3 |
 | **Método 41 — Ensemble Gianella + Bayes Global** | `05 · 10 · 35 · 37 · 42 · 53` | 182 | 2 |
 | **Método 40 — Ensemble Gianella (Geometria Acaso)** | `05 · 10 · 35 · 37 · 43 · 53` | 183 | 1 |
@@ -77,7 +78,7 @@ Modelagem probabilística e auditoria empírica para **Mega-Sena**, **Lotofácil
 
 > **Validação estrutural do Método 39 (Nobre-Stephens):** Soma = `190` (faixa central TCL `(128.21, 237.79)`, válido = `True`) · Pares = `4` (faixa esperada `(2, 4)`, válido = `True`).
 >
-> O código-fonte completo de implementação de todos os **42 métodos** — com **Explicação**, **Origem** e **Definição** formatadas em cartões navegáveis — é gerado automaticamente via AST por [`scripts/sync_notebooks_code.py`](scripts/sync_notebooks_code.py) no apêndice técnico dos 3 notebooks ([`megasena.ipynb`](notebooks/megasena.ipynb), [`lotofacil.ipynb`](notebooks/lotofacil.ipynb) e [`quina.ipynb`](notebooks/quina.ipynb)).
+> O código-fonte completo de implementação de todos os **43 métodos** — com **Explicação**, **Origem** e **Definição** formatadas em cartões navegáveis — é gerado automaticamente via AST por [`scripts/sync_notebooks_code.py`](scripts/sync_notebooks_code.py) no apêndice técnico dos 3 notebooks ([`megasena.ipynb`](notebooks/megasena.ipynb), [`lotofacil.ipynb`](notebooks/lotofacil.ipynb) e [`quina.ipynb`](notebooks/quina.ipynb)).
 
 ---
 
@@ -213,9 +214,9 @@ Ao ponderar as probabilidades a posteriori de múltiplos estimadores complementa
 
 <a id="catalogo"></a>
 
-## 🗂️ Catálogo Completo dos 42 Métodos Analíticos
+## 🗂️ Catálogo Completo dos 43 Métodos Analíticos
 
-Cada notebook executa e compara **42 métodos numerados** (**46 entradas** em `predictions`, incluindo as 3 sub-estratégias do Método 1, as 2 variantes do Método 3 e a entrada de consenso `Decisao Otima de Bayes (Consenso)`).
+Cada notebook executa e compara **43 métodos numerados** (**47 entradas** em `predictions`, incluindo as 3 sub-estratégias do Método 1, as 2 variantes do Método 3 e a entrada de consenso `Decisao Otima de Bayes (Consenso)`).
 
 | # | Método | Família | Implementação Principal | Resumo |
 | :---: | :--- | :--- | :--- | :--- |
@@ -261,6 +262,7 @@ Cada notebook executa e compara **42 métodos numerados** (**46 entradas** em `p
 | **40** | Ensemble Gianella (Geometria do Acaso — Base M4) | Ensemble | `LotteryGianellaGeometryEnsembleModel` | *Bootstrap* + distribuição multi-gabarito diofantina (`M=50`) |
 | **41** | Ensemble Gianella + Bayes Global (Base M5) | Ensemble | `LotteryGianellaBayesGlobalEnsembleModel` | *Bayesian Bootstrap* de Dirichlet + posteriori Beta-Binomial + multi-gabarito (`M=50`) |
 | **42** | Ensemble Heterogêneo de Gianella (Multi-Família) | Meta-Ensemble | `LotteryGianellaHeterogeneousEnsembleModel` | Projeta 12 famílias distintas (`Gianella ∘ Método_i`) + consenso + filtro TCL/paridade |
+| **43** | Lottery Ticket Hypothesis (IMP + Weight Rewinding) | Neural / Poda | `LotteryTicketHypothesisModel` | MLP multi-label NumPy com poda iterativa por magnitude e *weight rewinding* (*Frankle & Carbin, 2019*); esparsidade ~82% |
 
 <details>
 <summary><b>Detalhes de validação empírica: Padronização em <code>M=100</code> (300 concursos + 10 sementes)</b></summary>
@@ -296,7 +298,7 @@ decision/
 │   ├── comparativo_premiacoes_20_jogos.png
 │   ├── monitor_comparativo_{lotofacil,megasena,quina}.png
 │   └── relatorio_monitor_{lotofacil,megasena,quina}.md
-├── notebooks/                          # Notebooks pré-executados + apêndice AST dos 42 métodos
+├── notebooks/                          # Notebooks pré-executados + apêndice AST dos 43 métodos
 │   ├── megasena.ipynb                  # Mega-Sena (60 dezenas, 6 sorteadas) + Especial Virada 3100
 │   ├── lotofacil.ipynb                 # Lotofácil (25 dezenas, 15 sorteadas)
 │   └── quina.ipynb                     # Quina (80 dezenas, 5 sorteadas)
@@ -305,7 +307,7 @@ decision/
 ├── tests/                              # Suíte automatizada de testes (pytest)
 │   ├── test_lottery_models.py
 │   └── test_backtest_monitor.py
-├── mega_sena_models.py                 # Motor analítico unificado (Métodos 1 a 42)
+├── mega_sena_models.py                 # Motor analítico unificado (Métodos 1 a 43)
 └── metodo_39_nobre_stephens.py         # Script dedicado do Método 39 (Nobre-Stephens)
 ```
 
@@ -345,6 +347,7 @@ pytest tests/
 - **WOLPERT, D. H.** *Stacked Generalization*. Neural Networks, v. 5, n. 2, p. 241–259, 1992.
 - **STEPHENS, D. A.; NOBRE, W. S.; MOODIE, E. E. M.; SCHMIDT, A. M.** *Causal Inference Under Mis-Specification: Adjustment Based on the Propensity Score*. Bayesian Analysis, v. 18, n. 2, p. 639–694, 2023.
 - **NOBRE, W. S.** *A Bayesian View on Causal Inference for Observational Data*. Tese (Doutorado), UFRJ, 2021.
+- **FRANKLE, J.; CARBIN, M.** *The Lottery Ticket Hypothesis: Finding Sparse, Trainable Neural Networks*. ICLR, 2019. (*arXiv:1803.03635*).
 
 ---
 

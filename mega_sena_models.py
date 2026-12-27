@@ -9267,6 +9267,435 @@ class LotteryGianellaHeterogeneousEnsembleModel:
 LotteryGianellaHeteroEnsembleModel = LotteryGianellaHeterogeneousEnsembleModel
 
 
+class LotteryTicketHypothesisModel:
+    """
+    Método 43: Hipótese do Bilhete de Loteria (Lottery Ticket Hypothesis —
+    Iterative Magnitude Pruning com Weight Rewinding).
+
+    Referência: Frankle & Carlin (2019), "The Lottery Ticket Hypothesis: Finding
+    Sparse, Trainable Neural Networks", ICLR 2019.
+
+    Nota conceitual: "bilhete de loteria" é uma metáfora da literatura de poda
+    de redes neurais (encontrar uma sub-rede esparsa com inicialização favorável),
+    e não implica previsão mágica de sorteios estocásticos independentes.
+    """
+
+    def __init__(
+        self,
+        hidden_size: int = 32,
+        n_epochs: int = 20,
+        n_prune_rounds: int = 6,
+        prune_rate: float = 0.25,
+        learning_rate: float = 0.01,
+        weight_decay: float = 1e-4,
+        val_ratio: float = 0.20,
+        max_train_draws: int = 800,
+        rolling_windows: Tuple[int, ...] = (10, 50),
+        lags: int = 1,
+        random_state: int = 42,
+    ):
+        if hidden_size < 1:
+            raise ValueError(f"hidden_size deve ser >= 1. Recebido: {hidden_size}")
+        if n_epochs < 1:
+            raise ValueError(f"n_epochs deve ser >= 1. Recebido: {n_epochs}")
+        if n_prune_rounds < 1:
+            raise ValueError(f"n_prune_rounds deve ser >= 1. Recebido: {n_prune_rounds}")
+        if not (0.0 < prune_rate < 1.0):
+            raise ValueError(f"prune_rate deve estar em (0, 1). Recebido: {prune_rate}")
+        if not (0.05 <= val_ratio < 0.5):
+            raise ValueError(f"val_ratio deve estar em [0.05, 0.5). Recebido: {val_ratio}")
+
+        self.hidden_size = int(hidden_size)
+        self.n_epochs = int(n_epochs)
+        self.n_prune_rounds = int(n_prune_rounds)
+        self.prune_rate = float(prune_rate)
+        self.learning_rate = float(learning_rate)
+        self.weight_decay = float(weight_decay)
+        self.val_ratio = float(val_ratio)
+        self.max_train_draws = int(max_train_draws)
+        self.rolling_windows = tuple(sorted(int(w) for w in rolling_windows if w >= 1))
+        self.lags = max(0, int(lags))
+        self.random_state = int(random_state)
+
+        self.k_fit_: Optional[int] = None
+        self.n_dezenas_: Optional[int] = None
+        self.probabilities_: Optional[np.ndarray] = None
+        self.scores_df_: Optional[pd.DataFrame] = None
+        self.top_k_: Optional[List[int]] = None
+
+        self.sparsity_: Optional[float] = None
+        self.sparsity_pct_: Optional[float] = None
+        self.final_sparsity_: Optional[float] = None
+        self.winning_round_: Optional[int] = None
+        self.best_overall_round_: Optional[int] = None
+        self.dense_val_loss_: Optional[float] = None
+        self.ticket_val_loss_: Optional[float] = None
+        self.dense_val_brier_: Optional[float] = None
+        self.ticket_val_brier_: Optional[float] = None
+        self.ticket_beats_dense_: Optional[bool] = None
+        self.n_params_total_: Optional[int] = None
+        self.n_params_remaining_: Optional[int] = None
+        self.round_history_: List[Dict[str, Any]] = []
+        self.init_weights_: Optional[Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = None
+        self.masks_: Optional[Tuple[np.ndarray, np.ndarray]] = None
+        self.weights_: Optional[Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = None
+
+    @staticmethod
+    def _sigmoid(z: np.ndarray) -> np.ndarray:
+        z_clip = np.clip(z, -30.0, 30.0)
+        return 1.0 / (1.0 + np.exp(-z_clip))
+
+    @staticmethod
+    def _bce_loss(y_true: np.ndarray, y_prob: np.ndarray) -> float:
+        p = np.clip(y_prob, 1e-7, 1.0 - 1e-7)
+        return float(-np.mean(y_true * np.log(p) + (1.0 - y_true) * np.log(1.0 - p)))
+
+    @staticmethod
+    def _brier_score(y_true: np.ndarray, y_prob: np.ndarray) -> float:
+        return float(np.mean((y_true - y_prob) ** 2))
+
+    def _build_features(self, binary_matrix: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+        """
+        Constrói features tabulares estritamente causais (Zero Lookahead Bias):
+        para o sorteio t, apenas observações <= t-1 são usadas.
+        Inclui: atrasos normalizados, frequências móveis, lags binários e paridade.
+        Retorna (X_hist, x_next) onde:
+          X_hist: (T, F) features para prever cada sorteio t=0..T-1
+          x_next: (1, F) features após o último sorteio para prever T
+        """
+        mat = np.asarray(binary_matrix, dtype=np.float64)
+        n_draws, n_dezenas = mat.shape
+        even_mask = (np.arange(1, n_dezenas + 1) % 2 == 0).astype(np.float64)
+
+        # Atraso acumulado estritamente antes do sorteio t
+        delays = np.zeros((n_draws + 1, n_dezenas), dtype=np.float64)
+        cur_delay = np.zeros(n_dezenas, dtype=np.float64)
+        for t in range(n_draws):
+            delays[t] = cur_delay
+            cur_delay = np.where(mat[t] > 0.5, 0.0, cur_delay + 1.0)
+        delays[n_draws] = cur_delay
+        delay_scale = max(float(np.mean(delays[:-1])) if n_draws > 0 else 1.0, 1.0)
+        feat_list = [delays / delay_scale]
+
+        # Frequências móveis (O(T * N) via soma acumulada)
+        csum = np.vstack([np.zeros((1, n_dezenas), dtype=np.float64), np.cumsum(mat, axis=0)])
+        idx = np.arange(n_draws + 1)
+        for w in self.rolling_windows:
+            start = np.maximum(0, idx - w)
+            denom = np.maximum(1, idx - start).reshape(-1, 1)
+            rolling = (csum[idx] - csum[start]) / denom
+            feat_list.append(rolling)
+
+        # Lags binários imediatos
+        for lag in range(1, self.lags + 1):
+            lag_arr = np.zeros((n_draws + 1, n_dezenas), dtype=np.float64)
+            if lag <= n_draws:
+                lag_arr[lag:] = mat[: n_draws + 1 - lag]
+            feat_list.append(lag_arr)
+
+        # Proporção de pares do sorteio anterior
+        draw_sums = np.maximum(1.0, np.sum(mat, axis=1))
+        prev_even = np.zeros((n_draws + 1, 1), dtype=np.float64)
+        if n_draws > 0:
+            prev_even[1:, 0] = (mat @ even_mask) / draw_sums
+            prev_even[0, 0] = float(np.mean(even_mask))
+        feat_list.append(prev_even)
+
+        X_all = np.hstack(feat_list)
+        return X_all[:n_draws], X_all[n_draws : n_draws + 1]
+
+    def _forward(
+        self,
+        X: np.ndarray,
+        W1: np.ndarray,
+        b1: np.ndarray,
+        W2: np.ndarray,
+        b2: np.ndarray,
+    ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+        z1 = X @ W1 + b1
+        a1 = np.maximum(0.0, z1)
+        z2 = a1 @ W2 + b2
+        p = self._sigmoid(z2)
+        return z1, a1, p
+
+    def _train_masked_mlp(
+        self,
+        X_train: np.ndarray,
+        Y_train: np.ndarray,
+        X_val: np.ndarray,
+        Y_val: np.ndarray,
+        W1_init: np.ndarray,
+        b1_init: np.ndarray,
+        W2_init: np.ndarray,
+        b2_init: np.ndarray,
+        M1: np.ndarray,
+        M2: np.ndarray,
+    ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, float, float]:
+        """Treina MLP 2 camadas com Adam e máscara binária M aplicada a pesos e gradientes."""
+        W1 = W1_init * M1
+        b1 = b1_init.copy()
+        W2 = W2_init * M2
+        b2 = b2_init.copy()
+
+        mW1 = np.zeros_like(W1)
+        vW1 = np.zeros_like(W1)
+        mb1 = np.zeros_like(b1)
+        vb1 = np.zeros_like(b1)
+        mW2 = np.zeros_like(W2)
+        vW2 = np.zeros_like(W2)
+        mb2 = np.zeros_like(b2)
+        vb2 = np.zeros_like(b2)
+
+        beta1, beta2, eps = 0.9, 0.999, 1e-8
+        n_samples = max(1, X_train.shape[0])
+        lr = self.learning_rate
+        wd = self.weight_decay
+
+        for epoch in range(1, self.n_epochs + 1):
+            z1, a1, p = self._forward(X_train, W1, b1, W2, b2)
+            # Gradiente exato BCE + sigmoid
+            dz2 = (p - Y_train) / n_samples
+            dW2 = (a1.T @ dz2 + wd * W2) * M2
+            db2 = np.sum(dz2, axis=0)
+            da1 = dz2 @ W2.T
+            dz1 = da1 * (z1 > 0.0)
+            dW1 = (X_train.T @ dz1 + wd * W1) * M1
+            db1 = np.sum(dz1, axis=0)
+
+            bc1 = 1.0 - beta1 ** epoch
+            bc2 = 1.0 - beta2 ** epoch
+
+            for param, grad, m_buf, v_buf in (
+                (W1, dW1, mW1, vW1),
+                (b1, db1, mb1, vb1),
+                (W2, dW2, mW2, vW2),
+                (b2, db2, mb2, vb2),
+            ):
+                m_buf *= beta1
+                m_buf += (1.0 - beta1) * grad
+                v_buf *= beta2
+                v_buf += (1.0 - beta2) * (grad * grad)
+                m_hat = m_buf / bc1
+                v_hat = v_buf / bc2
+                param -= lr * m_hat / (np.sqrt(v_hat) + eps)
+
+            # Garantir esparsidade exata após o passo Adam
+            W1 *= M1
+            W2 *= M2
+
+        _, _, p_val = self._forward(X_val, W1, b1, W2, b2)
+        val_loss = self._bce_loss(Y_val, p_val)
+        val_brier = self._brier_score(Y_val, p_val)
+        return W1, b1, W2, b2, val_loss, val_brier
+
+    def _prune_global_magnitude(
+        self,
+        W1: np.ndarray,
+        W2: np.ndarray,
+        M1: np.ndarray,
+        M2: np.ndarray,
+    ) -> Tuple[np.ndarray, np.ndarray]:
+        """Poda globalmente os `prune_rate` menores pesos ativos por magnitude |W|."""
+        active1 = np.abs(W1[M1 > 0.5])
+        active2 = np.abs(W2[M2 > 0.5])
+        all_active = np.concatenate([active1, active2])
+        if all_active.size <= 2:
+            return M1.copy(), M2.copy()
+
+        threshold = float(np.quantile(all_active, self.prune_rate))
+        new_M1 = np.where((M1 > 0.5) & (np.abs(W1) > threshold), 1.0, 0.0)
+        new_M2 = np.where((M2 > 0.5) & (np.abs(W2) > threshold), 1.0, 0.0)
+
+        # Proteção contra colapso total de uma camada
+        if new_M1.sum() < 1.0:
+            flat_idx = int(np.argmax(np.abs(W1) * M1))
+            new_M1.ravel()[flat_idx] = 1.0
+        if new_M2.sum() < 1.0:
+            flat_idx = int(np.argmax(np.abs(W2) * M2))
+            new_M2.ravel()[flat_idx] = 1.0
+        return new_M1, new_M2
+
+    def fit(self, binary_matrix: np.ndarray, cfg: Optional[Dict] = None) -> 'LotteryTicketHypothesisModel':
+        mat = np.asarray(binary_matrix, dtype=np.float64)
+        if mat.ndim != 2:
+            raise ValueError(f"binary_matrix deve ser 2D. Shape recebido: {mat.shape}")
+
+        n_draws, n_dezenas = mat.shape
+        self.n_dezenas_ = n_dezenas
+        k_default = int(cfg['k']) if cfg is not None and 'k' in cfg else min(6, n_dezenas)
+        self.k_fit_ = k_default
+
+        # Fallback seguro para históricos extremamente curtos
+        if n_draws < 10:
+            base_rate = float(k_default) / float(max(1, n_dezenas))
+            probs = (np.sum(mat, axis=0) + base_rate * 2.0) / (n_draws + 2.0)
+            probs = np.clip(probs, 1e-6, 1.0 - 1e-6)
+            self.probabilities_ = probs
+            self.scores_df_ = pd.DataFrame({
+                'dezena': np.arange(1, n_dezenas + 1),
+                'probabilidade': probs,
+                'escore_lth': probs,
+            }).sort_values(['escore_lth', 'dezena'], ascending=[False, True]).reset_index(drop=True)
+            self.top_k_ = sorted(int(d) for d in self.scores_df_['dezena'].head(k_default).tolist())
+            self.sparsity_ = 0.0
+            self.sparsity_pct_ = 0.0
+            self.final_sparsity_ = 0.0
+            self.winning_round_ = 0
+            self.best_overall_round_ = 0
+            self.dense_val_loss_ = float(self._bce_loss(np.full_like(probs, base_rate), probs))
+            self.ticket_val_loss_ = self.dense_val_loss_
+            self.dense_val_brier_ = float(self._brier_score(np.full_like(probs, base_rate), probs))
+            self.ticket_val_brier_ = self.dense_val_brier_
+            self.ticket_beats_dense_ = True
+            self.n_params_total_ = 0
+            self.n_params_remaining_ = 0
+            self.round_history_ = [{
+                'round': 0,
+                'sparsity': 0.0,
+                'sparsity_pct': 0.0,
+                'val_loss': self.dense_val_loss_,
+                'val_brier': self.dense_val_brier_,
+                'n_remaining': 0,
+                'n_total': 0,
+            }]
+            self.init_weights_ = None
+            self.masks_ = None
+            self.weights_ = None
+            return self
+
+        X_hist, x_next = self._build_features(mat)
+        # Ignorar o primeiro concurso (sem histórico) e limitar janela para rapidez
+        start_idx = max(1, n_draws - self.max_train_draws)
+        X_use = X_hist[start_idx:]
+        Y_use = mat[start_idx:]
+
+        n_use = X_use.shape[0]
+        n_val = max(2, int(round(n_use * self.val_ratio)))
+        n_val = min(n_val, max(1, n_use - 4))
+        split_idx = n_use - n_val
+
+        X_tr_raw, Y_tr = X_use[:split_idx], Y_use[:split_idx]
+        X_va_raw, Y_va = X_use[split_idx:], Y_use[split_idx:]
+
+        # Padronização ajustada exclusivamente no conjunto de treino (Zero Lookahead)
+        mu = np.mean(X_tr_raw, axis=0, keepdims=True)
+        sd = np.std(X_tr_raw, axis=0, keepdims=True)
+        sd = np.where(sd < 1e-8, 1.0, sd)
+        X_tr = (X_tr_raw - mu) / sd
+        X_va = (X_va_raw - mu) / sd
+        x_next_std = (x_next - mu) / sd
+
+        n_features = X_tr.shape[1]
+        rng = np.random.default_rng(self.random_state)
+        W1_0 = rng.normal(0.0, np.sqrt(2.0 / n_features), size=(n_features, self.hidden_size))
+        b1_0 = np.zeros(self.hidden_size, dtype=np.float64)
+        W2_0 = rng.normal(0.0, np.sqrt(2.0 / self.hidden_size), size=(self.hidden_size, n_dezenas))
+        # Inicializa bias da saída com o log-odds da taxa base do treino
+        base_prob = np.clip(float(np.mean(Y_tr)), 1e-4, 1.0 - 1e-4)
+        b2_0 = np.full(n_dezenas, float(np.log(base_prob / (1.0 - base_prob))), dtype=np.float64)
+
+        self.init_weights_ = (W1_0.copy(), b1_0.copy(), W2_0.copy(), b2_0.copy())
+        M1 = np.ones_like(W1_0)
+        M2 = np.ones_like(W2_0)
+        n_total = int(W1_0.size + W2_0.size)
+
+        round_history: List[Dict[str, Any]] = []
+        round_states: List[Dict[str, Any]] = []
+
+        # Rodada 0 (densa) + n_prune_rounds rodadas de IMP com Weight Rewinding
+        for r in range(self.n_prune_rounds + 1):
+            if r > 0:
+                prev = round_states[-1]
+                M1, M2 = self._prune_global_magnitude(prev['W1'], prev['W2'], M1, M2)
+
+            # Weight Rewinding: restaura pesos sobreviventes a W_0 * M
+            W1, b1, W2, b2, val_loss, val_brier = self._train_masked_mlp(
+                X_tr, Y_tr, X_va, Y_va,
+                W1_0, b1_0, W2_0, b2_0,
+                M1, M2,
+            )
+            n_rem = int(M1.sum() + M2.sum())
+            sparsity = 1.0 - (float(n_rem) / float(max(1, n_total)))
+
+            rec = {
+                'round': int(r),
+                'sparsity': float(sparsity),
+                'sparsity_pct': round(float(sparsity * 100.0), 2),
+                'val_loss': float(val_loss),
+                'val_brier': float(val_brier),
+                'n_remaining': n_rem,
+                'n_total': n_total,
+            }
+            round_history.append(rec)
+            round_states.append({
+                'round': int(r),
+                'W1': W1,
+                'b1': b1,
+                'W2': W2,
+                'b2': b2,
+                'M1': M1.copy(),
+                'M2': M2.copy(),
+                'val_loss': float(val_loss),
+                'val_brier': float(val_brier),
+                'sparsity': float(sparsity),
+                'n_remaining': n_rem,
+            })
+
+        dense_rec = round_history[0]
+        # Melhor bilhete esparso (r >= 1) por log-loss de validação; empate favorece maior esparsidade
+        sparse_states = round_states[1:]
+        best_sparse = min(sparse_states, key=lambda s: (s['val_loss'], -s['sparsity']))
+        best_overall = min(round_states, key=lambda s: (s['val_loss'], -s['sparsity']))
+
+        _, _, p_next = self._forward(
+            x_next_std, best_sparse['W1'], best_sparse['b1'], best_sparse['W2'], best_sparse['b2']
+        )
+        probs = np.clip(p_next[0], 1e-7, 1.0 - 1e-7)
+
+        self.round_history_ = round_history
+        self.dense_val_loss_ = float(dense_rec['val_loss'])
+        self.dense_val_brier_ = float(dense_rec['val_brier'])
+        self.ticket_val_loss_ = float(best_sparse['val_loss'])
+        self.ticket_val_brier_ = float(best_sparse['val_brier'])
+        self.ticket_beats_dense_ = bool(self.ticket_val_loss_ <= self.dense_val_loss_)
+        self.winning_round_ = int(best_sparse['round'])
+        self.best_overall_round_ = int(best_overall['round'])
+        self.sparsity_ = float(best_sparse['sparsity'])
+        self.sparsity_pct_ = round(float(self.sparsity_ * 100.0), 2)
+        self.final_sparsity_ = float(round_history[-1]['sparsity'])
+        self.n_params_total_ = n_total
+        self.n_params_remaining_ = int(best_sparse['n_remaining'])
+        self.masks_ = (best_sparse['M1'], best_sparse['M2'])
+        self.weights_ = (best_sparse['W1'], best_sparse['b1'], best_sparse['W2'], best_sparse['b2'])
+
+        self.probabilities_ = probs
+        self.scores_df_ = pd.DataFrame({
+            'dezena': np.arange(1, n_dezenas + 1),
+            'probabilidade': probs,
+            'escore_lth': probs,
+        }).sort_values(['escore_lth', 'dezena'], ascending=[False, True]).reset_index(drop=True)
+        self.top_k_ = sorted(int(d) for d in self.scores_df_['dezena'].head(k_default).tolist())
+        return self
+
+    def predict_top_k(self, k: Optional[int] = None) -> List[int]:
+        if self.scores_df_ is None:
+            raise RuntimeError("O modelo precisa ser ajustado com fit() primeiro.")
+        if k is None:
+            k = self.k_fit_
+        if k <= 0:
+            return []
+        k_eff = min(int(k), len(self.scores_df_))
+        return sorted(int(d) for d in self.scores_df_['dezena'].head(k_eff).tolist())
+
+    def get_scores_df(self) -> pd.DataFrame:
+        if self.scores_df_ is None:
+            raise RuntimeError("O modelo precisa ser ajustado com fit() primeiro.")
+        return self.scores_df_.copy()
+
+
+LotteryTicketIMPModel = LotteryTicketHypothesisModel
+
+
 class LotteryResidualCyclingGradientBoostingModel:
 
     """
@@ -12048,6 +12477,31 @@ def predict_gianella_heterogeneous_ensemble(binary_matrix: np.ndarray,
     return model.predict_top_k(k_actual)
 
 
+def predict_lottery_ticket_hypothesis(binary_matrix: np.ndarray,
+                                      cfg: Dict,
+                                      k: Optional[int] = None,
+                                      hidden_size: int = 32,
+                                      n_epochs: int = 20,
+                                      n_prune_rounds: int = 6,
+                                      prune_rate: float = 0.25,
+                                      learning_rate: float = 0.01,
+                                      weight_decay: float = 1e-4,
+                                      random_state: int = 42) -> List[int]:
+    """Predição direta das top K dezenas via Lottery Ticket Hypothesis (Método 43)."""
+    k_actual = cfg['k'] if k is None else k
+    model = LotteryTicketHypothesisModel(
+        hidden_size=hidden_size,
+        n_epochs=n_epochs,
+        n_prune_rounds=n_prune_rounds,
+        prune_rate=prune_rate,
+        learning_rate=learning_rate,
+        weight_decay=weight_decay,
+        random_state=random_state,
+    )
+    model.fit(binary_matrix, cfg=cfg)
+    return model.predict_top_k(k_actual)
+
+
 
 def compare_committee_sizes(binary_matrix: np.ndarray,
                             cfg: Dict,
@@ -12609,6 +13063,11 @@ def run_all_lottery_methods(filepath: str,
     )
     pred_gianella_hetero_ens = m_gianella_hetero_ens.predict_top_k(k)
 
+    # 43. Método 43: Lottery Ticket Hypothesis (IMP + Weight Rewinding — Frankle & Carlin, 2019)
+    m_lottery_ticket = LotteryTicketHypothesisModel(random_state=42)
+    m_lottery_ticket.fit(binary_matrix, cfg=cfg)
+    pred_lottery_ticket = m_lottery_ticket.predict_top_k(k)
+
 
 
     predictions_ensemble = {
@@ -12651,7 +13110,8 @@ def run_all_lottery_methods(filepath: str,
         'Ensemble Causal Propensão (Nobre-Stephens)': pred_causal_propensity,
         'Ensemble Gianella Geometria do Acaso': pred_gianella_geom_ens,
         'Ensemble Gianella + Bayes Global': pred_gianella_bayes_global_ens,
-        'Ensemble Heterogêneo de Gianella': pred_gianella_hetero_ens
+        'Ensemble Heterogêneo de Gianella': pred_gianella_hetero_ens,
+        'Ensemble Lottery Ticket Hypothesis (IMP)': pred_lottery_ticket
 
     }
 
@@ -12753,6 +13213,7 @@ def run_all_lottery_methods(filepath: str,
         predictions['Metodo 40 (Ensemble Gianella - Geometria do Acaso)'] = pred_gianella_geom_ens
         predictions['Metodo 41 (Ensemble Gianella + Bayes Global)'] = pred_gianella_bayes_global_ens
         predictions['Metodo 42 (Ensemble Heterogeneo de Gianella)'] = pred_gianella_hetero_ens
+        predictions['Metodo 43 (Lottery Ticket Hypothesis - IMP)'] = pred_lottery_ticket
 
 
 
@@ -12835,6 +13296,7 @@ def run_all_lottery_methods(filepath: str,
         'm_gianella_geom_ens': m_gianella_geom_ens,
         'm_gianella_bayes_global_ens': m_gianella_bayes_global_ens,
         'm_gianella_hetero_ens': m_gianella_hetero_ens,
+        'm_lottery_ticket': m_lottery_ticket,
 
         'pred_consenso': pred_consenso,
 
