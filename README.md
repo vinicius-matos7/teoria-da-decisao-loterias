@@ -59,7 +59,7 @@ Modelagem probabilística e auditoria empírica para **Mega-Sena**, **Lotofácil
 | Estratégia / Modelo | Dezenas | Soma | Pares |
 | :--- | :---: | :---: | :---: |
 | **Decisão Ótima de Bayes (Consenso Multi-modelo)** | `10 · 27 · 30 · 37 · 43 · 53` | 200 | 2 |
-| **Método 42 — Ensemble Heterogêneo de Gianella** | `04 · 10 · 27 · 33 · 37 · 43` | 154 | 2 |
+| **Método 42 — Ensemble Heterogêneo de Gianella** | `06 · 10 · 27 · 37 · 38 · 43` | 161 | 3 |
 | **Método 41 — Ensemble Gianella + Bayes Global** | `05 · 10 · 35 · 37 · 42 · 53` | 182 | 2 |
 | **Método 40 — Ensemble Gianella (Geometria Acaso)** | `05 · 10 · 35 · 37 · 43 · 53` | 183 | 1 |
 | **Método 39 — Causal Propensão (Nobre-Stephens)** | `10 · 30 · 33 · 36 · 37 · 44` | 190 | 4 |
